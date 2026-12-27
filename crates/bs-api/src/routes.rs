@@ -1,0 +1,329 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
+use axum::http::header;
+use axum::response::IntoResponse;
+use bs_core::{
+    MapRecommendation, MetaCatalog, PlayerProfile, UpgradeConfig, UpgradeRecommendation,
+    normalize_player_tag, rank_upgrades, recommend_by_map_mode,
+};
+use bs_data::EventWindowDto;
+use serde::{Deserialize, Serialize};
+
+use crate::AppState;
+use crate::DISCLAIMER;
+use crate::cache::{GroupedEvent, now_epoch_secs};
+use crate::error::ApiError;
+
+const HTML_MIME: &str = "text/html; charset=utf-8";
+const CSS_MIME: &str = "text/css; charset=utf-8";
+const JS_MIME: &str = "application/javascript; charset=utf-8";
+
+pub async fn index() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, HTML_MIME)],
+        include_str!("web/index.html"),
+    )
+}
+
+pub async fn styles() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, CSS_MIME)],
+        include_str!("web/styles.css"),
+    )
+}
+
+pub async fn app_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, JS_MIME)],
+        include_str!("web/app.js"),
+    )
+}
+
+#[derive(Debug, Serialize)]
+pub struct HealthResponse {
+    pub status: &'static str,
+    pub service: &'static str,
+    pub meta_brawler_count: usize,
+    pub meta_map_count: usize,
+    pub player_cache_ttl_secs: u64,
+    pub events_cache_ttl_secs: u64,
+    pub disclaimer: &'static str,
+}
+
+pub async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok",
+        service: "brawl-planner-rs",
+        meta_brawler_count: state.meta.brawlers.len(),
+        meta_map_count: state.meta.maps.len(),
+        player_cache_ttl_secs: state.cache.player_ttl_secs(),
+        events_cache_ttl_secs: state.cache.events_ttl_secs(),
+        disclaimer: DISCLAIMER,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ActiveEventView {
+    pub mode: String,
+    pub map_name: String,
+    pub windows: Vec<EventWindowDto>,
+    pub in_meta: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ActiveEventsResponse {
+    pub events: Vec<ActiveEventView>,
+    pub cached_at_epoch_secs: u64,
+    pub disclaimer: &'static str,
+}
+
+pub async fn active_events(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<ActiveEventsResponse>, ApiError> {
+    let (events, cached_at_epoch_secs) = load_events(&state).await?;
+    let events = events
+        .into_iter()
+        .map(|event| {
+            let in_meta = meta_has_picks(&state.meta, &event.mode, &event.map_name);
+            ActiveEventView {
+                mode: event.mode,
+                map_name: event.map_name,
+                windows: event.windows,
+                in_meta,
+            }
+        })
+        .collect();
+
+    Ok(Json(ActiveEventsResponse {
+        events,
+        cached_at_epoch_secs,
+        disclaimer: DISCLAIMER,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlanQuery {
+    pub coins: Option<u32>,
+    pub pp: Option<u32>,
+    pub coin_weight: Option<f64>,
+    pub pp_weight: Option<f64>,
+    pub include_buffies: Option<bool>,
+    pub top: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BudgetView {
+    pub coins: Option<u32>,
+    pub pp: Option<u32>,
+    pub coin_weight: f64,
+    pub pp_weight: f64,
+    pub include_buffies: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlanResponse {
+    pub player: PlayerProfile,
+    pub meta_brawler_count: usize,
+    pub budget: BudgetView,
+    pub recommendations: Vec<UpgradeRecommendation>,
+    pub disclaimer: &'static str,
+}
+
+pub async fn player_plan(
+    State(state): State<Arc<AppState>>,
+    Path(tag): Path<String>,
+    query: Result<Query<PlanQuery>, QueryRejection>,
+) -> Result<Json<PlanResponse>, ApiError> {
+    let normalized_tag = normalize_player_tag(&tag).map_err(|_| ApiError::InvalidTag)?;
+    let Query(query) =
+        query.map_err(|_| ApiError::BadRequest("invalid query parameters".to_string()))?;
+
+    let coin_weight = query.coin_weight.unwrap_or(1.0);
+    let pp_weight = query.pp_weight.unwrap_or(2.0);
+    validate_weights(coin_weight, pp_weight)?;
+
+    let top = query.top.unwrap_or(20);
+    if top > 200 {
+        return Err(ApiError::BadRequest(
+            "top must be between 0 and 200".to_string(),
+        ));
+    }
+    let include_buffies = query.include_buffies.unwrap_or(true);
+
+    let player = load_player(&state, &normalized_tag).await?;
+    let config = UpgradeConfig {
+        coin_weight,
+        pp_weight,
+        owned_coins: query.coins,
+        owned_pp: query.pp,
+        include_buffies,
+    };
+    let mut recommendations = rank_upgrades(&player, &state.meta, &config)?;
+    if top != 0 {
+        recommendations.truncate(top);
+    }
+
+    Ok(Json(PlanResponse {
+        player,
+        meta_brawler_count: state.meta.brawlers.len(),
+        budget: BudgetView {
+            coins: query.coins,
+            pp: query.pp,
+            coin_weight,
+            pp_weight,
+            include_buffies,
+        },
+        recommendations,
+        disclaimer: DISCLAIMER,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MapsQuery {
+    pub mode: Option<String>,
+    pub top: Option<usize>,
+    pub active_only: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MapsResponse {
+    pub player: PlayerProfile,
+    pub active_only: bool,
+    pub mode_filter: Option<String>,
+    pub maps: Vec<MapRecommendation>,
+    pub disclaimer: &'static str,
+}
+
+pub async fn player_maps(
+    State(state): State<Arc<AppState>>,
+    Path(tag): Path<String>,
+    query: Result<Query<MapsQuery>, QueryRejection>,
+) -> Result<Json<MapsResponse>, ApiError> {
+    let normalized_tag = normalize_player_tag(&tag).map_err(|_| ApiError::InvalidTag)?;
+    let Query(query) =
+        query.map_err(|_| ApiError::BadRequest("invalid query parameters".to_string()))?;
+
+    let top = query.top.unwrap_or(3);
+    if !(1..=10).contains(&top) {
+        return Err(ApiError::BadRequest(
+            "top must be between 1 and 10".to_string(),
+        ));
+    }
+
+    let active_only = query.active_only.unwrap_or(false);
+    let mode_filter = query
+        .mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|mode| !mode.is_empty())
+        .map(str::to_string);
+
+    let player = load_player(&state, &normalized_tag).await?;
+    let mut selected_maps = state.meta.maps.clone();
+
+    if active_only {
+        let (events, _) = load_events(&state).await?;
+        let live: HashSet<(String, String)> = events
+            .iter()
+            .map(|event| {
+                (
+                    event.mode.to_ascii_lowercase(),
+                    event.map_name.to_ascii_lowercase(),
+                )
+            })
+            .collect();
+        selected_maps.retain(|map| {
+            live.contains(&(
+                map.mode.to_ascii_lowercase(),
+                map.map_name.to_ascii_lowercase(),
+            ))
+        });
+    }
+
+    if let Some(mode) = &mode_filter {
+        selected_maps.retain(|map| map.mode.eq_ignore_ascii_case(mode));
+    }
+
+    let filtered_meta = MetaCatalog {
+        brawlers: state.meta.brawlers.clone(),
+        maps: selected_maps,
+    };
+    let maps = recommend_by_map_mode(&player, &filtered_meta, top)?;
+
+    Ok(Json(MapsResponse {
+        player,
+        active_only,
+        mode_filter,
+        maps,
+        disclaimer: DISCLAIMER,
+    }))
+}
+
+fn validate_weights(coin_weight: f64, pp_weight: f64) -> Result<(), ApiError> {
+    if !coin_weight.is_finite() || !pp_weight.is_finite() {
+        return Err(ApiError::BadRequest(
+            "coin_weight and pp_weight must be finite numbers".to_string(),
+        ));
+    }
+    if coin_weight < 0.0 || pp_weight < 0.0 {
+        return Err(ApiError::BadRequest(
+            "coin_weight and pp_weight must be non-negative".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+async fn load_player(state: &AppState, normalized_tag: &str) -> Result<PlayerProfile, ApiError> {
+    let now = now_epoch_secs();
+    if let Some(profile) = state.cache.get_player(normalized_tag, now) {
+        return Ok(profile);
+    }
+
+    let profile = state.data_source.get_player(normalized_tag).await?;
+    state
+        .cache
+        .insert_player(normalized_tag, profile.clone(), now_epoch_secs());
+    Ok(profile)
+}
+
+async fn load_events(state: &AppState) -> Result<(Vec<GroupedEvent>, u64), ApiError> {
+    let now = now_epoch_secs();
+    if let Some(cached) = state.cache.get_events(now) {
+        return Ok((cached.events, cached.cached_at_epoch_secs));
+    }
+
+    let fetched = state.data_source.get_active_events().await?;
+    let events = normalize_grouped_events(&fetched);
+    let cached_at_epoch_secs = now_epoch_secs();
+    state
+        .cache
+        .insert_events(events.clone(), cached_at_epoch_secs);
+    Ok((events, cached_at_epoch_secs))
+}
+
+fn normalize_grouped_events(events: &[GroupedEvent]) -> Vec<GroupedEvent> {
+    let mut normalized: Vec<GroupedEvent> = Vec::new();
+    for event in events {
+        if let Some(existing) = normalized.iter_mut().find(|existing| {
+            existing.mode.eq_ignore_ascii_case(&event.mode)
+                && existing.map_name.eq_ignore_ascii_case(&event.map_name)
+        }) {
+            existing.windows.extend(event.windows.iter().cloned());
+        } else {
+            normalized.push(event.clone());
+        }
+    }
+    normalized
+}
+
+fn meta_has_picks(meta: &MetaCatalog, mode: &str, map_name: &str) -> bool {
+    meta.maps.iter().any(|map| {
+        map.mode.eq_ignore_ascii_case(mode.trim())
+            && map.map_name.eq_ignore_ascii_case(map_name.trim())
+            && !map.picks.is_empty()
+    })
+}

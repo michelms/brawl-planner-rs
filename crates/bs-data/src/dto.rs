@@ -101,6 +101,52 @@ pub struct EventRotationItemDto {
     pub end_time: String,
 }
 
+/// One active time window for a grouped map/mode event.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EventWindowDto {
+    pub start_time: String,
+    pub end_time: String,
+}
+
+/// A map/mode event with all of its active time windows collected.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GroupedEventDto {
+    pub mode: String,
+    pub map_name: String,
+    pub windows: Vec<EventWindowDto>,
+}
+
+/// Group duplicate `(mode, map_name)` rotation entries case-insensitively,
+/// collecting every active `(start_time, end_time)` window in encounter order.
+pub fn deduplicate_events(events: &[EventRotationItemDto]) -> Vec<GroupedEventDto> {
+    let mut grouped: Vec<GroupedEventDto> = Vec::new();
+
+    for item in events {
+        let window = EventWindowDto {
+            start_time: item.start_time.clone(),
+            end_time: item.end_time.clone(),
+        };
+        let existing = grouped.iter_mut().find(|entry| {
+            entry.mode.eq_ignore_ascii_case(&item.event.mode)
+                && entry.map_name.eq_ignore_ascii_case(&item.event.map)
+        });
+
+        if let Some(entry) = existing {
+            entry.windows.push(window);
+        } else {
+            grouped.push(GroupedEventDto {
+                mode: item.event.mode.clone(),
+                map_name: item.event.map.clone(),
+                windows: vec![window],
+            });
+        }
+    }
+
+    grouped
+}
+
 /// Normalize a brawler name to canonical Title Case.
 ///
 /// `bs-core` performs verbatim (case-sensitive) lookups against catalog names,
@@ -197,6 +243,49 @@ mod tests {
         assert_eq!(normalize_brawler_name("R-T"), "R-T");
         assert_eq!(normalize_brawler_name("LARRY & LAWRIE"), "Larry & Lawrie");
         assert_eq!(normalize_brawler_name("  Shelly  "), "Shelly");
+    }
+
+    #[test]
+    fn deduplicates_rotation_events_case_insensitively_with_windows() {
+        let events = vec![
+            EventRotationItemDto {
+                event: EventInfoDto {
+                    id: 1,
+                    mode: "knockout5V5".to_string(),
+                    map: "Crescendo".to_string(),
+                },
+                start_time: "2026-12-27T10:00:00Z".to_string(),
+                end_time: "2026-12-27T12:00:00Z".to_string(),
+            },
+            EventRotationItemDto {
+                event: EventInfoDto {
+                    id: 2,
+                    mode: "KNOCKOUT5V5".to_string(),
+                    map: "crescendo".to_string(),
+                },
+                start_time: "2026-12-27T12:00:00Z".to_string(),
+                end_time: "2026-12-27T14:00:00Z".to_string(),
+            },
+            EventRotationItemDto {
+                event: EventInfoDto {
+                    id: 3,
+                    mode: "gemGrab".to_string(),
+                    map: "Hard Rock Mine".to_string(),
+                },
+                start_time: "2026-12-27T10:00:00Z".to_string(),
+                end_time: "2026-12-27T12:00:00Z".to_string(),
+            },
+        ];
+
+        let grouped = deduplicate_events(&events);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].mode, "knockout5V5");
+        assert_eq!(grouped[0].map_name, "Crescendo");
+        assert_eq!(grouped[0].windows.len(), 2);
+        assert_eq!(grouped[0].windows[0].start_time, "2026-12-27T10:00:00Z");
+        assert_eq!(grouped[0].windows[1].end_time, "2026-12-27T14:00:00Z");
+        assert_eq!(grouped[1].mode, "gemGrab");
+        assert_eq!(grouped[1].windows.len(), 1);
     }
 
     #[test]

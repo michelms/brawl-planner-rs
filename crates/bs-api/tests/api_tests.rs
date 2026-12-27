@@ -1,0 +1,446 @@
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use async_trait::async_trait;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderValue, Method, Request, StatusCode, header};
+use axum::response::Response;
+use bs_api::{
+    ApiError, AppState, CONTENT_SECURITY_POLICY, DISCLAIMER, GroupedEvent, PlayerDataSource,
+    build_router,
+};
+use bs_core::{AccountBrawler, BuffieState, PlayerProfile};
+use bs_data::{EventWindowDto, load_meta_catalog, map_status_error_with_body};
+use tower::ServiceExt;
+
+struct FakeSource {
+    player_calls: AtomicUsize,
+    events_calls: AtomicUsize,
+    profile: PlayerProfile,
+    events: Vec<GroupedEvent>,
+    fail_player: bool,
+}
+
+impl FakeSource {
+    fn new(profile: PlayerProfile, events: Vec<GroupedEvent>, fail_player: bool) -> Self {
+        Self {
+            player_calls: AtomicUsize::new(0),
+            events_calls: AtomicUsize::new(0),
+            profile,
+            events,
+            fail_player,
+        }
+    }
+}
+
+#[async_trait]
+impl PlayerDataSource for FakeSource {
+    async fn get_player(&self, _normalized_tag: &str) -> Result<PlayerProfile, ApiError> {
+        self.player_calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_player {
+            let error = map_status_error_with_body(
+                403,
+                "https://api.brawlstars.com/v1/players/GG2UYR2?token=SECRET_CANARY_JWT_123",
+                Some("GG2UYR2"),
+                None,
+                br#"{"reason":"accessDenied","message":"SECRET_CANARY_JWT_123"}"#,
+            );
+            return Err(ApiError::from(error));
+        }
+        Ok(self.profile.clone())
+    }
+
+    async fn get_active_events(&self) -> Result<Vec<GroupedEvent>, ApiError> {
+        self.events_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.events.clone())
+    }
+}
+
+fn sample_profile() -> PlayerProfile {
+    PlayerProfile {
+        player_tag: "GG2UYR2".to_string(),
+        name: "FakePlayer".to_string(),
+        brawlers: vec![
+            AccountBrawler {
+                name: "Shelly".to_string(),
+                power_level: 6,
+                owned_gadget: false,
+                owned_star_power: false,
+                owned_gears: 0,
+                owned_hypercharge: false,
+                buffies: BuffieState::default(),
+            },
+            AccountBrawler {
+                name: "Spike".to_string(),
+                power_level: 11,
+                owned_gadget: true,
+                owned_star_power: true,
+                owned_gears: 2,
+                owned_hypercharge: true,
+                buffies: BuffieState::new(3),
+            },
+            AccountBrawler {
+                name: "Kenji".to_string(),
+                power_level: 8,
+                owned_gadget: true,
+                owned_star_power: false,
+                owned_gears: 0,
+                owned_hypercharge: false,
+                buffies: BuffieState::default(),
+            },
+        ],
+    }
+}
+
+fn window(start: &str, end: &str) -> EventWindowDto {
+    EventWindowDto {
+        start_time: start.to_string(),
+        end_time: end.to_string(),
+    }
+}
+
+fn duplicate_live_events() -> Vec<GroupedEvent> {
+    vec![
+        GroupedEvent {
+            mode: "gemGrab".to_string(),
+            map_name: "Hard Rock Mine".to_string(),
+            windows: vec![window("2026-12-27T10:00:00Z", "2026-12-27T12:00:00Z")],
+        },
+        GroupedEvent {
+            mode: "GEMGRAB".to_string(),
+            map_name: "hard rock mine".to_string(),
+            windows: vec![window("2026-12-27T12:00:00Z", "2026-12-27T14:00:00Z")],
+        },
+    ]
+}
+
+fn test_state(source: Arc<FakeSource>) -> Arc<AppState> {
+    let meta_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/meta.toml");
+    let meta = load_meta_catalog(&meta_path).expect("load workspace meta.toml");
+    let data_source: Arc<dyn PlayerDataSource> = source;
+    Arc::new(AppState::new(Arc::new(meta), None, data_source))
+}
+
+fn request(method: Method, uri: &str) -> Request<Body> {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .body(Body::empty())
+        .expect("build request");
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40000))));
+    request
+}
+
+async fn body_bytes(response: Response) -> Vec<u8> {
+    axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("read response body")
+        .to_vec()
+}
+
+#[tokio::test]
+async fn static_routes_return_mime_security_headers_and_safe_dom() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake), &[], false);
+
+    for (uri, mime) in [
+        ("/", "text/html; charset=utf-8"),
+        ("/styles.css", "text/css; charset=utf-8"),
+        ("/app.js", "application/javascript; charset=utf-8"),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(request(Method::GET, uri))
+            .await
+            .expect("static response");
+        assert_eq!(response.status(), StatusCode::OK, "uri: {uri}");
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some(mime),
+            "uri: {uri}"
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("x-content-type-options")
+                .and_then(|value| value.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("x-frame-options")
+                .and_then(|value| value.to_str().ok()),
+            Some("DENY")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("referrer-policy")
+                .and_then(|value| value.to_str().ok()),
+            Some("no-referrer")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("content-security-policy")
+                .and_then(|value| value.to_str().ok()),
+            Some(CONTENT_SECURITY_POLICY)
+        );
+
+        let body = body_bytes(response).await;
+        let text = String::from_utf8_lossy(&body);
+        for forbidden in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "forbidden sink in {uri}: {forbidden}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn health_returns_disclaimer_and_catalog_counts() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake), &[], false);
+    let response = router
+        .oneshot(request(Method::GET, "/api/v1/health"))
+        .await
+        .expect("health response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_bytes(response).await;
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("health JSON");
+
+    assert_eq!(json["status"], "ok");
+    assert_eq!(json["service"], "brawl-planner-rs");
+    assert_eq!(json["meta_brawler_count"], 12);
+    assert_eq!(json["meta_map_count"], 4);
+    assert_eq!(json["player_cache_ttl_secs"], 180);
+    assert_eq!(json["events_cache_ttl_secs"], 300);
+    assert_eq!(json["disclaimer"], DISCLAIMER);
+}
+
+#[tokio::test]
+async fn plan_normalizes_tag_and_serves_second_call_from_cache() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake.clone()), &[], false);
+
+    let first = router
+        .clone()
+        .oneshot(request(Method::GET, "/api/v1/players/%23GG2UYR2/plan"))
+        .await
+        .expect("first plan response");
+    assert_eq!(first.status(), StatusCode::OK);
+    let first_body = body_bytes(first).await;
+    let first_json: serde_json::Value = serde_json::from_slice(&first_body).expect("plan JSON");
+    assert_eq!(first_json["player"]["player_tag"], "GG2UYR2");
+    assert!(
+        first_json["recommendations"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+    );
+    assert_eq!(fake.player_calls.load(Ordering::SeqCst), 1);
+
+    let second = router
+        .oneshot(request(Method::GET, "/api/v1/players/gg2uyr2/plan"))
+        .await
+        .expect("second plan response");
+    assert_eq!(second.status(), StatusCode::OK);
+    let second_body = body_bytes(second).await;
+    let second_json: serde_json::Value = serde_json::from_slice(&second_body).expect("plan JSON");
+    assert_eq!(
+        first_json["recommendations"],
+        second_json["recommendations"]
+    );
+    assert_eq!(fake.player_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn invalid_tag_returns_400_without_touching_source() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake.clone()), &[], false);
+    let response = router
+        .oneshot(request(Method::GET, "/api/v1/players/INVALID!TAG/plan"))
+        .await
+        .expect("invalid tag response");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = body_bytes(response).await;
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("error JSON");
+    assert_eq!(json["error"], "invalid player tag");
+    assert_eq!(json["code"], "invalid_tag");
+    assert_eq!(fake.player_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(fake.events_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn maps_active_only_deduplicates_duplicate_event_slots() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake.clone()), &[], false);
+
+    let maps_response = router
+        .clone()
+        .oneshot(request(
+            Method::GET,
+            "/api/v1/players/GG2UYR2/maps?active_only=true",
+        ))
+        .await
+        .expect("maps response");
+    assert_eq!(maps_response.status(), StatusCode::OK);
+    let maps_body = body_bytes(maps_response).await;
+    let maps_json: serde_json::Value = serde_json::from_slice(&maps_body).expect("maps JSON");
+    let maps = maps_json["maps"].as_array().expect("maps array");
+    assert_eq!(maps.len(), 1);
+    assert_eq!(maps[0]["map_name"], "Hard Rock Mine");
+    assert_eq!(maps[0]["mode"], "gemGrab");
+    assert_eq!(fake.events_calls.load(Ordering::SeqCst), 1);
+
+    let events_response = router
+        .oneshot(request(Method::GET, "/api/v1/events/active"))
+        .await
+        .expect("events response");
+    assert_eq!(events_response.status(), StatusCode::OK);
+    let events_body = body_bytes(events_response).await;
+    let events_json: serde_json::Value = serde_json::from_slice(&events_body).expect("events JSON");
+    let events = events_json["events"].as_array().expect("events array");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["map_name"], "Hard Rock Mine");
+    assert_eq!(events[0]["in_meta"], true);
+    assert_eq!(
+        events[0]["windows"].as_array().map(Vec::len),
+        Some(2),
+        "both active windows should be preserved"
+    );
+    assert_eq!(fake.events_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn upstream_403_returns_sanitized_502_without_secret_canary() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        true,
+    ));
+    let router = build_router(test_state(fake), &[], false);
+    let response = router
+        .oneshot(request(Method::GET, "/api/v1/players/GG2UYR2/plan"))
+        .await
+        .expect("upstream error response");
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let body = body_bytes(response).await;
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains("SECRET_CANARY_JWT_123"));
+    assert!(!text.to_lowercase().contains("bearer"));
+    assert!(!text.to_lowercase().contains("authorization:"));
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("error JSON");
+    assert_eq!(json["error"], "upstream game API authorization failed");
+    assert_eq!(json["code"], "upstream_auth_failed");
+}
+
+#[tokio::test]
+async fn disallowed_origin_omits_cors_header() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let allowed = vec!["https://good.example.com".to_string()];
+    let router = build_router(test_state(fake), &allowed, false);
+
+    let mut evil_request = request(Method::GET, "/api/v1/health");
+    evil_request.headers_mut().insert(
+        header::ORIGIN,
+        HeaderValue::from_static("https://evil.example.com"),
+    );
+    let evil_response = router
+        .clone()
+        .oneshot(evil_request)
+        .await
+        .expect("evil origin response");
+    assert_eq!(evil_response.status(), StatusCode::OK);
+    assert!(
+        evil_response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none()
+    );
+
+    let mut good_request = request(Method::GET, "/api/v1/health");
+    good_request.headers_mut().insert(
+        header::ORIGIN,
+        HeaderValue::from_static("https://good.example.com"),
+    );
+    let good_response = router
+        .oneshot(good_request)
+        .await
+        .expect("good origin response");
+    assert_eq!(
+        good_response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|value| value.to_str().ok()),
+        Some("https://good.example.com")
+    );
+}
+
+#[tokio::test]
+async fn rate_limiter_returns_429_after_burst_quota() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake), &[], true);
+
+    let mut limited_response = None;
+    for _ in 0..64 {
+        let response = router
+            .clone()
+            .oneshot(request(Method::GET, "/api/v1/health"))
+            .await
+            .expect("rate-limited response");
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            limited_response = Some(response);
+            break;
+        }
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    let limited = limited_response.expect("expected a 429 after exceeding burst quota");
+    assert!(limited.headers().get(header::RETRY_AFTER).is_some());
+    let body = body_bytes(limited).await;
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("429 JSON");
+    assert_eq!(json["code"], "rate_limited");
+}

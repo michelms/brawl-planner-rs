@@ -17,6 +17,9 @@ pub enum DataError {
     #[error("unauthorized IP (HTTP {status}): {hint}")]
     UnauthorizedIp { status: u16, hint: String },
 
+    #[error("invalid API credentials (HTTP {status}): {hint}")]
+    InvalidCredentials { status: u16, hint: String },
+
     #[error("player not found: {tag}")]
     PlayerNotFound { tag: String },
 

@@ -15,8 +15,8 @@ pub mod meta_loader;
 
 pub use brawl_client::{
     BRAWL_HOST_ALLOWLIST, BrawlClient, BrawlClientConfig, build_player_url, map_status_error,
-    parse_brawlers_json, parse_events_rotation_json, parse_player_json, validate_base_url,
-    validate_redirect_url,
+    map_status_error_with_body, parse_brawlers_json, parse_events_rotation_json, parse_player_json,
+    validate_base_url, validate_redirect_url,
 };
 pub use brawlapi_client::{
     BRAWLAPI_HOST_ALLOWLIST, BrawlApiClient, BrawlApiClientConfig, MapModeDescriptor,
@@ -24,8 +24,9 @@ pub use brawlapi_client::{
 };
 pub use cache::{DiskCache, current_epoch_secs, validate_cache_key};
 pub use dto::{
-    BrawlerInfoDto, BrawlersListDto, BuffiesDto, EventInfoDto, EventRotationItemDto, NamedItemDto,
-    PlayerBrawlerDto, PlayerDto, normalize_brawler_name,
+    BrawlerInfoDto, BrawlersListDto, BuffiesDto, EventInfoDto, EventRotationItemDto,
+    EventWindowDto, GroupedEventDto, NamedItemDto, PlayerBrawlerDto, PlayerDto, deduplicate_events,
+    normalize_brawler_name,
 };
 pub use error::DataError;
 pub use meta_loader::load_meta_catalog;
