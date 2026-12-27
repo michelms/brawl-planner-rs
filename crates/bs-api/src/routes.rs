@@ -112,6 +112,7 @@ pub struct PlanQuery {
     pub coin_weight: Option<f64>,
     pub pp_weight: Option<f64>,
     pub include_buffies: Option<bool>,
+    pub include_unrated: Option<bool>,
     pub top: Option<usize>,
 }
 
@@ -122,6 +123,7 @@ pub struct BudgetView {
     pub coin_weight: f64,
     pub pp_weight: f64,
     pub include_buffies: bool,
+    pub include_unrated: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -129,6 +131,9 @@ pub struct PlanResponse {
     pub player: PlayerProfile,
     pub meta_brawler_count: usize,
     pub budget: BudgetView,
+    pub rated_count: usize,
+    pub unrated_count: usize,
+    pub total_steps: usize,
     pub recommendations: Vec<UpgradeRecommendation>,
     pub disclaimer: &'static str,
 }
@@ -146,13 +151,14 @@ pub async fn player_plan(
     let pp_weight = query.pp_weight.unwrap_or(2.0);
     validate_weights(coin_weight, pp_weight)?;
 
-    let top = query.top.unwrap_or(20);
-    if top > 200 {
+    let top = query.top.unwrap_or(0);
+    if top > 250 {
         return Err(ApiError::BadRequest(
-            "top must be between 0 and 200".to_string(),
+            "top must be between 0 and 250".to_string(),
         ));
     }
     let include_buffies = query.include_buffies.unwrap_or(true);
+    let include_unrated = query.include_unrated.unwrap_or(true);
 
     let player = load_player(&state, &normalized_tag).await?;
     let config = UpgradeConfig {
@@ -161,8 +167,16 @@ pub async fn player_plan(
         owned_coins: query.coins,
         owned_pp: query.pp,
         include_buffies,
+        include_unrated,
+        unrated_score: 0.5,
     };
     let mut recommendations = rank_upgrades(&player, &state.meta, &config)?;
+    let total_steps = recommendations.len();
+    let rated_count = recommendations
+        .iter()
+        .filter(|recommendation| recommendation.is_rated)
+        .count();
+    let unrated_count = total_steps.saturating_sub(rated_count);
     if top != 0 {
         recommendations.truncate(top);
     }
@@ -176,7 +190,11 @@ pub async fn player_plan(
             coin_weight,
             pp_weight,
             include_buffies,
+            include_unrated,
         },
+        rated_count,
+        unrated_count,
+        total_steps,
         recommendations,
         disclaimer: DISCLAIMER,
     }))

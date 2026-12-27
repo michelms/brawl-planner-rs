@@ -29,10 +29,20 @@ impl BuffieState {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_unrated_score() -> f64 {
+    0.50
+}
+
 /// One brawler owned by the player's account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountBrawler {
     pub name: String,
+    #[serde(default)]
+    pub id: u64,
     pub power_level: u8,
     #[serde(default)]
     pub owned_gadget: bool,
@@ -90,6 +100,8 @@ pub struct BrawlerMeta {
     pub tier: MetaTier,
     /// Normalized meta score in `[0.0, 1.0]`.
     pub score: f64,
+    #[serde(default = "default_true")]
+    pub rated: bool,
 }
 
 /// A brawler's fit score on one map/mode.
@@ -143,6 +155,10 @@ pub struct UpgradeConfig {
     #[serde(default)]
     pub owned_pp: Option<u32>,
     pub include_buffies: bool,
+    #[serde(default = "default_true")]
+    pub include_unrated: bool,
+    #[serde(default = "default_unrated_score")]
+    pub unrated_score: f64,
 }
 
 impl Default for UpgradeConfig {
@@ -153,6 +169,8 @@ impl Default for UpgradeConfig {
             owned_coins: None,
             owned_pp: None,
             include_buffies: true,
+            include_unrated: true,
+            unrated_score: default_unrated_score(),
         }
     }
 }
@@ -176,7 +194,11 @@ impl UpgradeConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpgradeRecommendation {
     pub brawler_name: String,
+    #[serde(default)]
+    pub brawler_id: u64,
     pub tier: MetaTier,
+    #[serde(default = "default_true")]
+    pub is_rated: bool,
     pub step: UpgradeStepKind,
     pub current_power: u8,
     pub target_power: u8,
@@ -198,6 +220,8 @@ pub struct UpgradeRecommendation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountPick {
     pub brawler_name: String,
+    #[serde(default)]
+    pub brawler_id: u64,
     pub power_level: u8,
     pub fit_score: f64,
     pub readiness: f64,

@@ -3,15 +3,17 @@ mod format;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bs_core::{MetaCatalog, PlayerProfile, UpgradeConfig};
 use bs_data::{
-    BrawlClient, BrawlClientConfig, DataError, EventRotationItemDto, load_meta_catalog,
-    parse_events_rotation_json,
+    BrawlClient, BrawlClientConfig, BrawlerInfoDto, DataError, EventRotationItemDto,
+    load_meta_catalog, normalize_brawler_name, parse_brawlers_json, parse_events_rotation_json,
 };
 use clap::{Args, Parser, Subcommand};
 
@@ -44,6 +46,8 @@ enum Commands {
     Maps(MapsArgs),
     /// Cross-reference the active event rotation with the meta catalog.
     Active(ActiveArgs),
+    /// Diff official brawlers against the meta catalog and optionally scaffold missing ones.
+    SyncRoster(SyncRosterArgs),
     /// Serve the Axum 0.8 web app and JSON API.
     Serve(ServeArgs),
 }
@@ -108,6 +112,10 @@ struct PlanArgs {
     #[arg(long)]
     no_buffies: bool,
 
+    /// Exclude owned brawlers that are not rated in the meta catalog.
+    #[arg(long)]
+    rated_only: bool,
+
     /// Maximum recommendations to show (0 shows all).
     #[arg(long, default_value_t = 15)]
     top: usize,
@@ -154,6 +162,20 @@ struct ActiveArgs {
 }
 
 #[derive(Debug, Args)]
+struct SyncRosterArgs {
+    #[command(flatten)]
+    common: CommonArgs,
+
+    /// Offline /brawlers JSON fixture (no API key required).
+    #[arg(long)]
+    brawlers_json: Option<PathBuf>,
+
+    /// Append missing official brawlers to the meta file as unrated placeholders.
+    #[arg(long)]
+    write: bool,
+}
+
+#[derive(Debug, Args)]
 struct ServeArgs {
     #[command(flatten)]
     common: CommonArgs,
@@ -166,6 +188,8 @@ struct ServeArgs {
     #[arg(long, default_value_t = 8501)]
     port: u16,
 }
+
+static SYNC_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 enum CliError {
@@ -240,6 +264,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Commands::Plan(args) => run_plan(args).await,
         Commands::Maps(args) => run_maps(args).await,
         Commands::Active(args) => run_active(args).await,
+        Commands::SyncRoster(args) => run_sync_roster(args).await,
         Commands::Serve(args) => run_serve(args).await,
     }
 }
@@ -403,8 +428,15 @@ async fn run_plan(args: PlanArgs) -> Result<(), CliError> {
         owned_coins: args.coins,
         owned_pp: args.pp,
         include_buffies: !args.no_buffies,
+        include_unrated: !args.rated_only,
+        unrated_score: 0.5,
     };
     let all_recommendations = bs_core::rank_upgrades(&loaded.profile, &meta, &config)?;
+    let total_owned_steps = all_recommendations.len();
+    let unrated_count = all_recommendations
+        .iter()
+        .filter(|recommendation| !recommendation.is_rated)
+        .count();
     let recommendations = if args.top == 0 {
         all_recommendations
     } else {
@@ -424,6 +456,9 @@ async fn run_plan(args: PlanArgs) -> Result<(), CliError> {
         coin_weight: args.coin_weight,
         pp_weight: args.pp_weight,
         include_buffies: !args.no_buffies,
+        include_unrated: !args.rated_only,
+        unrated_count,
+        total_owned_steps,
         recommendations,
     };
 
@@ -562,6 +597,154 @@ async fn run_active(args: ActiveArgs) -> Result<(), CliError> {
     };
 
     print!("{}", render_active(&report, args.common.format));
+    Ok(())
+}
+
+fn load_brawlers_fixture(path: &Path) -> Result<Vec<BrawlerInfoDto>, CliError> {
+    let bytes = fs::read(path).map_err(|source| CliError::Io {
+        path: path.display().to_string(),
+        source,
+    })?;
+    Ok(parse_brawlers_json(&bytes)?)
+}
+
+fn official_brawler_names(brawlers: &[BrawlerInfoDto]) -> Vec<String> {
+    let mut names: Vec<String> = brawlers
+        .iter()
+        .map(|brawler| normalize_brawler_name(&brawler.name))
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn escape_toml_basic_string(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn atomic_write_file(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("meta.toml");
+
+    for _ in 0..64 {
+        let sequence = SYNC_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp_path = parent.join(format!(
+            ".{file_name}.tmp-{}-{sequence}",
+            std::process::id()
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
+            Ok(mut file) => {
+                let write_result = file
+                    .write_all(bytes)
+                    .map_err(|source| CliError::Io {
+                        path: temp_path.display().to_string(),
+                        source,
+                    })
+                    .and_then(|()| {
+                        file.sync_all().map_err(|source| CliError::Io {
+                            path: temp_path.display().to_string(),
+                            source,
+                        })
+                    });
+                drop(file);
+
+                let rename_result = write_result.and_then(|()| {
+                    fs::rename(&temp_path, path).map_err(|source| CliError::Io {
+                        path: path.display().to_string(),
+                        source,
+                    })
+                });
+                if rename_result.is_err() {
+                    let _ = fs::remove_file(&temp_path);
+                }
+                return rename_result;
+            }
+            Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(source) => {
+                return Err(CliError::Io {
+                    path: temp_path.display().to_string(),
+                    source,
+                });
+            }
+        }
+    }
+
+    Err(CliError::Io {
+        path: path.display().to_string(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "unable to allocate unique temporary meta file",
+        ),
+    })
+}
+
+fn append_unrated_brawlers(path: &Path, missing: &[String]) -> Result<(), CliError> {
+    let existing = fs::read_to_string(path).map_err(|source| CliError::Io {
+        path: path.display().to_string(),
+        source,
+    })?;
+    let mut appended = String::new();
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        appended.push('\n');
+    }
+    for name in missing {
+        appended.push_str("\n# Unrated scaffold — update tier/score from live meta\n\n");
+        appended.push_str("[[brawlers]]\n");
+        appended.push_str(&format!("name = \"{}\"\n", escape_toml_basic_string(name)));
+        appended.push_str("tier = \"C\"\nscore = 0.50\nrated = false\n");
+    }
+    let combined = format!("{existing}{appended}");
+    atomic_write_file(path, combined.as_bytes())
+}
+
+async fn run_sync_roster(args: SyncRosterArgs) -> Result<(), CliError> {
+    let env_map = load_env_map(&args.common.env_file)?;
+    let meta = load_meta_catalog(&args.common.meta)?;
+
+    let official_brawlers = if let Some(path) = &args.brawlers_json {
+        load_brawlers_fixture(path)?
+    } else {
+        let client = build_brawl_client(&args.common, &env_map)?;
+        client.fetch_brawlers(args.common.refresh).await?
+    };
+
+    let official_names = official_brawler_names(&official_brawlers);
+    let meta_names: HashSet<String> = meta
+        .brawlers
+        .iter()
+        .map(|brawler| brawler.name.to_ascii_lowercase())
+        .collect();
+    let missing: Vec<String> = official_names
+        .iter()
+        .filter(|name| !meta_names.contains(&name.to_ascii_lowercase()))
+        .cloned()
+        .collect();
+    let in_meta = official_names.len().saturating_sub(missing.len());
+
+    println!("official_count: {}", official_names.len());
+    println!("in_meta: {in_meta}");
+    println!("missing_count: {}", missing.len());
+    if missing.is_empty() {
+        println!("missing: (none)");
+    } else {
+        println!("missing: {}", missing.join(", "));
+    }
+
+    if args.write && !missing.is_empty() {
+        append_unrated_brawlers(&args.common.meta, &missing)?;
+    }
+
     Ok(())
 }
 

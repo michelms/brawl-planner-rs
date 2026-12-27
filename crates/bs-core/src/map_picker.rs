@@ -55,6 +55,7 @@ pub fn recommend_by_map_mode(
             let account_fit = pick.score * readiness;
             ready.push(AccountPick {
                 brawler_name: pick.brawler_name.clone(),
+                brawler_id: brawler.id,
                 power_level: brawler.power_level,
                 fit_score: pick.score,
                 readiness,
@@ -80,6 +81,7 @@ pub fn recommend_by_map_mode(
                     }
                     Some(AccountPick {
                         brawler_name: pick.brawler_name.clone(),
+                        brawler_id: brawler.id,
                         power_level: brawler.power_level,
                         fit_score: pick.score,
                         readiness: 1.0,
@@ -118,6 +120,7 @@ mod tests {
     fn maxed_brawler(name: &str) -> AccountBrawler {
         AccountBrawler {
             name: name.to_string(),
+            id: 101,
             power_level: 11,
             owned_gadget: true,
             owned_star_power: true,
@@ -130,6 +133,7 @@ mod tests {
     fn underleveled_brawler(name: &str) -> AccountBrawler {
         AccountBrawler {
             name: name.to_string(),
+            id: 202,
             power_level: 1,
             owned_gadget: false,
             owned_star_power: false,
@@ -146,11 +150,13 @@ mod tests {
                     name: "Ace".to_string(),
                     tier: MetaTier::A,
                     score: 0.8,
+                    rated: true,
                 },
                 BrawlerMeta {
                     name: "Sniper".to_string(),
                     tier: MetaTier::S,
                     score: 1.0,
+                    rated: true,
                 },
             ],
             maps: vec![MapModeMeta {
@@ -194,10 +200,12 @@ mod tests {
         assert_eq!(rec.mode, "Gem Grab");
         assert_eq!(rec.picks.len(), 1);
         assert_eq!(rec.picks[0].brawler_name, "Ace");
+        assert_eq!(rec.picks[0].brawler_id, 101);
         assert!((rec.picks[0].account_fit - 0.75).abs() < 1e-12);
 
         let target = rec.upgrade_target.as_ref().expect("upgrade target");
         assert_eq!(target.brawler_name, "Sniper");
+        assert_eq!(target.brawler_id, 202);
         assert_eq!(target.power_level, 1);
         assert_eq!(target.fit_score, 0.95);
         assert_eq!(target.readiness, 1.0);
@@ -271,6 +279,7 @@ mod tests {
                 name: "Ace".to_string(),
                 tier: MetaTier::A,
                 score: f64::NAN,
+                rated: true,
             }],
             maps: vec![],
         };
@@ -284,6 +293,7 @@ mod tests {
                 name: "Ace".to_string(),
                 tier: MetaTier::A,
                 score: 0.5,
+                rated: true,
             }],
             maps: vec![MapModeMeta {
                 map_name: "Map".to_string(),

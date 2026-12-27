@@ -6,8 +6,8 @@ use crate::costs::{
 };
 use crate::error::CoreError;
 use crate::model::{
-    AccountBrawler, BrawlerMeta, MetaCatalog, PlayerProfile, UpgradeConfig, UpgradeRecommendation,
-    UpgradeStepKind,
+    AccountBrawler, BrawlerMeta, MetaCatalog, MetaTier, PlayerProfile, UpgradeConfig,
+    UpgradeRecommendation, UpgradeStepKind,
 };
 
 pub(crate) struct Milestone {
@@ -225,8 +225,8 @@ fn coverage_count(meta: &MetaCatalog, brawler_name: &str) -> usize {
         .count()
 }
 
-fn meta_quality(meta: &BrawlerMeta) -> f64 {
-    0.6 * meta.score + 0.4 * meta.tier.base_score()
+fn meta_quality(tier: MetaTier, score: f64) -> f64 {
+    0.6 * score + 0.4 * tier.base_score()
 }
 
 /// Rank the next actionable upgrade for each owned brawler by deterministic ROI.
@@ -247,6 +247,7 @@ pub fn rank_upgrades(
             "upgrade weights must be non-negative".to_string(),
         ));
     }
+    validate_score(config.unrated_score, "config.unrated_score")?;
 
     let meta_by_name: HashMap<&str, &BrawlerMeta> = meta
         .brawlers
@@ -260,8 +261,19 @@ pub fn rank_upgrades(
         let Some(milestone) = next_milestone(brawler, config.include_buffies) else {
             continue;
         };
-        let Some(brawler_meta) = meta_by_name.get(brawler.name.as_str()) else {
-            continue;
+        let meta_entry = meta_by_name.get(brawler.name.as_str()).copied();
+        let (is_rated, tier, meta_score) = match meta_entry {
+            Some(entry) if entry.rated => (true, entry.tier, entry.score),
+            _ => {
+                if !config.include_unrated {
+                    continue;
+                }
+                (
+                    false,
+                    meta_entry.map_or(MetaTier::default(), |entry| entry.tier),
+                    config.unrated_score,
+                )
+            }
         };
 
         let weighted_cost = f64::from(milestone.coin_cost) * config.coin_weight
@@ -273,19 +285,21 @@ pub fn rank_upgrades(
         };
         let coverage = coverage_count(meta, &brawler.name);
         let coverage_bonus = 0.05 * coverage as f64;
-        let value = (meta_quality(brawler_meta) + coverage_bonus) * milestone.gain;
+        let value = (meta_quality(tier, meta_score) + coverage_bonus) * milestone.gain;
         let roi_score = value / denominator;
 
         recommendations.push(UpgradeRecommendation {
             brawler_name: brawler.name.clone(),
-            tier: brawler_meta.tier,
+            brawler_id: brawler.id,
+            tier,
+            is_rated,
             step: milestone.kind,
             current_power: brawler.power_level.clamp(1, 11),
             target_power: milestone.target_power,
             coin_cost: milestone.coin_cost,
             pp_cost: milestone.pp_cost,
             weighted_cost,
-            meta_score: brawler_meta.score,
+            meta_score,
             mode_coverage: coverage,
             milestone_gain: milestone.gain,
             roi_score,
@@ -294,8 +308,9 @@ pub fn rank_upgrades(
     }
 
     recommendations.sort_by(|a, b| {
-        b.roi_score
-            .total_cmp(&a.roi_score)
+        b.is_rated
+            .cmp(&a.is_rated)
+            .then_with(|| b.roi_score.total_cmp(&a.roi_score))
             .then_with(|| b.meta_score.total_cmp(&a.meta_score))
             .then_with(|| a.brawler_name.cmp(&b.brawler_name))
     });
@@ -313,6 +328,7 @@ mod tests {
     fn brawler(name: &str, power_level: u8) -> AccountBrawler {
         AccountBrawler {
             name: name.to_string(),
+            id: 0,
             power_level,
             owned_gadget: false,
             owned_star_power: false,
@@ -322,11 +338,19 @@ mod tests {
         }
     }
 
+    fn brawler_with_id(name: &str, id: u64, power_level: u8) -> AccountBrawler {
+        AccountBrawler {
+            id,
+            ..brawler(name, power_level)
+        }
+    }
+
     fn meta_brawler(name: &str, tier: MetaTier, score: f64) -> BrawlerMeta {
         BrawlerMeta {
             name: name.to_string(),
             tier,
             score,
+            rated: true,
         }
     }
 
@@ -362,6 +386,7 @@ mod tests {
     fn maxed_brawler_emits_nothing() {
         let maxed = AccountBrawler {
             name: "Maxed".to_string(),
+            id: 0,
             power_level: 11,
             owned_gadget: true,
             owned_star_power: true,
@@ -387,6 +412,7 @@ mod tests {
     fn owned_hypercharge_skips_hypercharge_coin_cost() {
         let base = AccountBrawler {
             name: "Mico".to_string(),
+            id: 0,
             power_level: 10,
             owned_gadget: true,
             owned_star_power: true,
@@ -466,6 +492,7 @@ mod tests {
     fn include_buffies_false_suppresses_buffie_recommendations() {
         let almost_maxed = AccountBrawler {
             name: "Buffie".to_string(),
+            id: 0,
             power_level: 11,
             owned_gadget: true,
             owned_star_power: true,
@@ -532,6 +559,7 @@ mod tests {
             owned_coins: None,
             owned_pp: None,
             include_buffies: true,
+            ..UpgradeConfig::default()
         };
         let recs = rank_upgrades(&player, &meta, &low_pp_weight).expect("valid");
         assert_eq!(recs[0].brawler_name, "Alpha");
@@ -542,6 +570,7 @@ mod tests {
             owned_coins: None,
             owned_pp: None,
             include_buffies: true,
+            ..UpgradeConfig::default()
         };
         let recs = rank_upgrades(&player, &meta, &high_pp_weight).expect("valid");
         assert_eq!(recs[0].brawler_name, "Beta");
@@ -687,7 +716,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_owned_brawler_is_skipped() {
+    fn unknown_owned_brawler_is_skipped_when_unrated_excluded() {
         let player = PlayerProfile {
             player_tag: String::new(),
             name: String::new(),
@@ -697,8 +726,11 @@ mod tests {
             brawlers: vec![],
             maps: vec![],
         };
-        let recommendations =
-            rank_upgrades(&player, &meta, &UpgradeConfig::default()).expect("skip unrated");
+        let config = UpgradeConfig {
+            include_unrated: false,
+            ..UpgradeConfig::default()
+        };
+        let recommendations = rank_upgrades(&player, &meta, &config).expect("skip unrated");
         assert!(recommendations.is_empty());
     }
 
@@ -713,9 +745,12 @@ mod tests {
             brawlers: vec![meta_brawler("Spike", MetaTier::S, 0.95)],
             maps: vec![],
         };
+        let config = UpgradeConfig {
+            include_unrated: false,
+            ..UpgradeConfig::default()
+        };
 
-        let recommendations =
-            rank_upgrades(&player, &meta, &UpgradeConfig::default()).expect("skip unrated");
+        let recommendations = rank_upgrades(&player, &meta, &config).expect("skip unrated");
         assert_eq!(recommendations.len(), 1);
         assert_eq!(recommendations[0].brawler_name, "Spike");
 
@@ -734,5 +769,90 @@ mod tests {
             validate_meta_catalog(&meta_with_unknown_pick),
             Err(CoreError::UnknownBrawler(_))
         ));
+    }
+
+    #[test]
+    fn includes_unrated_brawler_with_id_after_rated_brawler() {
+        let player = PlayerProfile {
+            player_tag: String::new(),
+            name: String::new(),
+            brawlers: vec![
+                brawler_with_id("Brock", 777, 6),
+                brawler_with_id("Spike", 42, 6),
+            ],
+        };
+        let meta = MetaCatalog {
+            brawlers: vec![meta_brawler("Spike", MetaTier::D, 0.1)],
+            maps: vec![],
+        };
+
+        let recommendations =
+            rank_upgrades(&player, &meta, &UpgradeConfig::default()).expect("include unrated");
+        assert_eq!(recommendations.len(), 2);
+        assert_eq!(recommendations[0].brawler_name, "Spike");
+        assert!(recommendations[0].is_rated);
+        assert_eq!(recommendations[0].brawler_id, 42);
+        assert_eq!(recommendations[1].brawler_name, "Brock");
+        assert!(!recommendations[1].is_rated);
+        assert_eq!(recommendations[1].brawler_id, 777);
+        assert_eq!(recommendations[1].meta_score, 0.5);
+        assert_eq!(recommendations[1].mode_coverage, 0);
+    }
+
+    #[test]
+    fn rated_false_meta_entry_is_treated_as_unrated() {
+        let player = PlayerProfile {
+            player_tag: String::new(),
+            name: String::new(),
+            brawlers: vec![brawler_with_id("Scaffold", 99, 6)],
+        };
+        let mut scaffold = meta_brawler("Scaffold", MetaTier::C, 0.5);
+        scaffold.rated = false;
+        let meta = MetaCatalog {
+            brawlers: vec![scaffold],
+            maps: vec![],
+        };
+
+        let included =
+            rank_upgrades(&player, &meta, &UpgradeConfig::default()).expect("include unrated");
+        assert_eq!(included.len(), 1);
+        assert!(!included[0].is_rated);
+        assert_eq!(included[0].brawler_id, 99);
+        assert_eq!(included[0].meta_score, 0.5);
+
+        let excluded = rank_upgrades(
+            &player,
+            &meta,
+            &UpgradeConfig {
+                include_unrated: false,
+                ..UpgradeConfig::default()
+            },
+        )
+        .expect("exclude unrated");
+        assert!(excluded.is_empty());
+    }
+
+    #[test]
+    fn rejects_invalid_unrated_score() {
+        let player = PlayerProfile::default();
+        let meta = MetaCatalog::default();
+
+        for (score, expect_non_finite) in [
+            (f64::NAN, true),
+            (f64::INFINITY, true),
+            (1.5, false),
+            (-0.1, false),
+        ] {
+            let config = UpgradeConfig {
+                unrated_score: score,
+                ..UpgradeConfig::default()
+            };
+            let result = rank_upgrades(&player, &meta, &config);
+            if expect_non_finite {
+                assert!(matches!(result, Err(CoreError::NonFiniteScore(_))));
+            } else {
+                assert!(matches!(result, Err(CoreError::InvalidMetaConfig(_))));
+            }
+        }
     }
 }

@@ -42,6 +42,33 @@ function badge(className, text) {
   return el("span", className, text);
 }
 
+function brawlerInitials(name) {
+  const tokens = String(name || "")
+    .trim()
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean);
+  if (!tokens.length) {
+    return "?";
+  }
+  if (tokens.length === 1) {
+    return tokens[0].slice(0, 2).toUpperCase();
+  }
+  return `${tokens[0][0]}${tokens[1][0]}`.toUpperCase();
+}
+
+function createBrawlerIdentity(name, brawlerId, isRated) {
+  const wrapper = el("div", "brawler-identity");
+  const avatar = el("span", "brawler-avatar", brawlerInitials(name));
+  avatar.setAttribute("data-brawler-id", String(brawlerId ?? ""));
+  const label = el("span", "brawler-name", name);
+  const parts = [avatar, label];
+  if (isRated === false) {
+    parts.push(badge("pill unrated", "Unrated"));
+  }
+  wrapper.replaceChildren(...parts);
+  return wrapper;
+}
+
 function normalizeTag(raw) {
   let value = String(raw || "").trim().toUpperCase();
   if (value.startsWith("#")) {
@@ -127,6 +154,15 @@ function renderPlan(data) {
   const summary = `Player ${player.name || "Unknown"} (#${player.player_tag || ""}) · ${data.meta_brawler_count || 0} meta brawlers`;
   nodes.push(el("p", "result-meta", summary));
 
+  const budget = data.budget || {};
+  const countBanner = byId("plan-count-banner");
+  if (countBanner) {
+    const ratedCount = Number(data.rated_count || 0);
+    const unratedCount = Number(data.unrated_count || 0);
+    const modeLabel = budget.include_unrated === false ? "Rated Only" : "Show All";
+    countBanner.textContent = `${ratedCount} rated · ${unratedCount} unrated · ${modeLabel}`;
+  }
+
   const recommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
   if (!recommendations.length) {
     nodes.push(el("p", "empty-state", "No upgrade recommendations returned for this account."));
@@ -134,7 +170,6 @@ function renderPlan(data) {
     return;
   }
 
-  const budget = data.budget || {};
   const hasBudget = (budget.coins !== null && budget.coins !== undefined)
     || (budget.pp !== null && budget.pp !== undefined);
 
@@ -151,10 +186,15 @@ function renderPlan(data) {
   ];
   const rows = recommendations.map((rec, index) => {
     const tier = String(rec.tier || "D");
+    const isRated = rec.is_rated !== false;
+    const identity = createBrawlerIdentity(rec.brawler_name, rec.brawler_id, isRated);
+    const tierCell = isRated
+      ? badge(`tier-badge tier-${tier}`, tier)
+      : badge("pill unrated", "Unrated");
     return [
       td(String(index + 1), "num"),
-      td(rec.brawler_name),
-      td(badge(`tier-badge tier-${tier}`, tier)),
+      td(identity),
+      td(tierCell),
       td(stepLabel(rec.step)),
       td(`${rec.current_power} → ${rec.target_power}`, "num"),
       td(String(rec.coin_cost), "num"),
@@ -171,9 +211,9 @@ function renderPlan(data) {
 function pickCard(pick, statusClass, statusText, isUnlock) {
   const card = el("article", isUnlock ? "pick-card unlock" : "pick-card");
   const header = el("div", "pick-header");
-  const title = el("p", "pick-brawler", pick.brawler_name);
+  const identity = createBrawlerIdentity(pick.brawler_name, pick.brawler_id, true);
   const pill = badge(`pill ${statusClass}`, statusText);
-  header.replaceChildren(title, pill);
+  header.replaceChildren(identity, pill);
   const stats = el(
     "p",
     "pick-stats",
@@ -283,7 +323,8 @@ async function fetchPlan(tag) {
   params.set("coin_weight", "1.0");
   params.set("pp_weight", ppWeight === "" ? "2.0" : ppWeight);
   params.set("include_buffies", byId("include-buffies").checked ? "true" : "false");
-  params.set("top", "20");
+  params.set("include_unrated", byId("include-unrated").checked ? "true" : "false");
+  params.set("top", "0");
   const encoded = encodeURIComponent(`#${tag}`);
   return fetchJson(`/api/v1/players/${encoded}/plan?${params.toString()}`);
 }
@@ -457,6 +498,26 @@ function init() {
     activeOnly.addEventListener("change", refreshMaps);
   }
 
+  const includeUnrated = byId("include-unrated");
+  if (includeUnrated) {
+    includeUnrated.addEventListener("change", () => {
+      if (state.tag) {
+        analyzeTag(state.tag);
+      }
+    });
+  }
+  const showAllButton = byId("show-all-button");
+  if (showAllButton) {
+    showAllButton.addEventListener("click", () => {
+      if (includeUnrated) {
+        includeUnrated.checked = true;
+      }
+      if (state.tag) {
+        analyzeTag(state.tag);
+      }
+    });
+  }
+
   const params = new URLSearchParams(window.location.search);
   if (params.get("coins")) {
     byId("coins-input").value = params.get("coins");
@@ -469,6 +530,9 @@ function init() {
   }
   if (params.get("include_buffies") === "false") {
     byId("include-buffies").checked = false;
+  }
+  if (params.get("include_unrated") === "false") {
+    byId("include-unrated").checked = false;
   }
 
   const rawTag = params.get("tag");
