@@ -46,6 +46,13 @@
               <span class="switch-track" aria-hidden="true"></span>
             </label>
           </div>
+          <div class="field toggle-field">
+            <label for="include-unrated">Include Unrated</label>
+            <label class="switch">
+              <input id="include-unrated" name="include_unrated" type="checkbox" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
           <div class="form-actions">
             <button id="analyze-button" class="button primary" type="submit">Analyze Account</button>
             <button id="share-button" class="button secondary" type="button">Copy Share Link</button>
@@ -64,6 +71,10 @@
       </nav>
 
       <section id="panel-upgrade" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-upgrade">
+        <div class="plan-toolbar">
+          <p id="plan-count-banner" class="count-banner">Rated and unrated counts appear after analysis.</p>
+          <button id="show-all-button" class="button secondary compact-button" type="button">Show All</button>
+        </div>
         <div id="plan-content" class="panel-content">
           <p class="empty-state">Enter a player tag to rank the next actionable upgrades for your account.</p>
         </div>

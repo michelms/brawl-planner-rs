@@ -66,6 +66,7 @@ fn sample_profile() -> PlayerProfile {
         brawlers: vec![
             AccountBrawler {
                 name: "Shelly".to_string(),
+                id: 10,
                 power_level: 6,
                 owned_gadget: false,
                 owned_star_power: false,
@@ -75,6 +76,7 @@ fn sample_profile() -> PlayerProfile {
             },
             AccountBrawler {
                 name: "Spike".to_string(),
+                id: 11,
                 power_level: 11,
                 owned_gadget: true,
                 owned_star_power: true,
@@ -84,8 +86,19 @@ fn sample_profile() -> PlayerProfile {
             },
             AccountBrawler {
                 name: "Kenji".to_string(),
+                id: 12,
                 power_level: 8,
                 owned_gadget: true,
+                owned_star_power: false,
+                owned_gears: 0,
+                owned_hypercharge: false,
+                buffies: BuffieState::default(),
+            },
+            AccountBrawler {
+                name: "Brock".to_string(),
+                id: 42,
+                power_level: 5,
+                owned_gadget: false,
                 owned_star_power: false,
                 owned_gears: 0,
                 owned_hypercharge: false,
@@ -213,6 +226,17 @@ async fn static_routes_return_mime_security_headers_and_safe_dom() {
                 "forbidden sink in {uri}: {forbidden}"
             );
         }
+        if uri == "/" {
+            assert!(text.contains("Include Unrated"));
+        }
+        if uri == "/app.js" {
+            assert!(text.contains("createBrawlerIdentity"));
+            assert!(text.contains("brawler-avatar"));
+            assert!(text.contains("data-brawler-id"));
+        }
+        if uri == "/styles.css" {
+            assert!(text.contains(".brawler-avatar"));
+        }
     }
 }
 
@@ -259,14 +283,33 @@ async fn plan_normalizes_tag_and_serves_second_call_from_cache() {
     let first_body = body_bytes(first).await;
     let first_json: serde_json::Value = serde_json::from_slice(&first_body).expect("plan JSON");
     assert_eq!(first_json["player"]["player_tag"], "GG2UYR2");
+    let recommendations = first_json["recommendations"]
+        .as_array()
+        .expect("recommendations array");
+    assert_eq!(recommendations.len(), 3);
+    assert_eq!(first_json["rated_count"], 2);
+    assert_eq!(first_json["unrated_count"], 1);
+    assert_eq!(first_json["total_steps"], 3);
+    assert_eq!(first_json["budget"]["include_unrated"], true);
+    let brock = recommendations
+        .iter()
+        .find(|item| item["brawler_name"] == "Brock")
+        .expect("Brock unrated recommendation");
+    assert_eq!(brock["brawler_id"], 42);
+    assert_eq!(brock["is_rated"], false);
     assert!(
-        first_json["recommendations"]
-            .as_array()
-            .is_some_and(|items| !items.is_empty())
+        recommendations
+            .iter()
+            .any(|item| item["brawler_id"] == 10 && item["is_rated"] == true)
+    );
+    assert_eq!(
+        recommendations.last().map(|item| &item["brawler_name"]),
+        Some(&serde_json::json!("Brock"))
     );
     assert_eq!(fake.player_calls.load(Ordering::SeqCst), 1);
 
     let second = router
+        .clone()
         .oneshot(request(Method::GET, "/api/v1/players/gg2uyr2/plan"))
         .await
         .expect("second plan response");
@@ -278,6 +321,31 @@ async fn plan_normalizes_tag_and_serves_second_call_from_cache() {
         second_json["recommendations"]
     );
     assert_eq!(fake.player_calls.load(Ordering::SeqCst), 1);
+
+    let rated_only = router
+        .oneshot(request(
+            Method::GET,
+            "/api/v1/players/GG2UYR2/plan?include_unrated=false",
+        ))
+        .await
+        .expect("rated-only plan response");
+    assert_eq!(rated_only.status(), StatusCode::OK);
+    let rated_body = body_bytes(rated_only).await;
+    let rated_json: serde_json::Value =
+        serde_json::from_slice(&rated_body).expect("rated-only JSON");
+    let rated_recommendations = rated_json["recommendations"]
+        .as_array()
+        .expect("rated recommendations array");
+    assert_eq!(rated_recommendations.len(), 2);
+    assert_eq!(rated_json["rated_count"], 2);
+    assert_eq!(rated_json["unrated_count"], 0);
+    assert_eq!(rated_json["total_steps"], 2);
+    assert_eq!(rated_json["budget"]["include_unrated"], false);
+    assert!(
+        rated_recommendations
+            .iter()
+            .all(|item| item["is_rated"] == true && item["brawler_name"] != "Brock")
+    );
 }
 
 #[tokio::test]
@@ -325,6 +393,7 @@ async fn maps_active_only_deduplicates_duplicate_event_slots() {
     assert_eq!(maps.len(), 1);
     assert_eq!(maps[0]["map_name"], "Hard Rock Mine");
     assert_eq!(maps[0]["mode"], "gemGrab");
+    assert_eq!(maps[0]["picks"][0]["brawler_id"], 11);
     assert_eq!(fake.events_calls.load(Ordering::SeqCst), 1);
 
     let events_response = router

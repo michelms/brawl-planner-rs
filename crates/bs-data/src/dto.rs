@@ -201,6 +201,7 @@ impl PlayerDto {
             .iter()
             .map(|brawler| AccountBrawler {
                 name: normalize_brawler_name(&brawler.name),
+                id: u64::from(brawler.id),
                 power_level: brawler.power,
                 owned_gadget: !brawler.gadgets.is_empty(),
                 owned_star_power: !brawler.star_powers.is_empty(),
@@ -294,6 +295,7 @@ mod tests {
             tag: "#2pp0".to_string(),
             name: "Tester".to_string(),
             brawlers: vec![PlayerBrawlerDto {
+                id: 7,
                 name: "SPIKE".to_string(),
                 power: 11,
                 gadgets: vec![NamedItemDto::default()],
@@ -315,6 +317,7 @@ mod tests {
         assert_eq!(profile.brawlers.len(), 1);
         let brawler = &profile.brawlers[0];
         assert_eq!(brawler.name, "Spike");
+        assert_eq!(brawler.id, 7);
         assert_eq!(brawler.power_level, 11);
         assert!(brawler.owned_gadget);
         assert!(brawler.owned_star_power);

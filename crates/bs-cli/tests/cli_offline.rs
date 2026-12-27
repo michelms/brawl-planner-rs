@@ -60,10 +60,27 @@ const FIXTURE_JSON: &str = r##"{
       "gears": [{"id": 14, "name": "Gear 1"}],
       "hyperCharges": [],
       "buffies": {"gadget": false, "starPower": false, "hyperCharge": false}
+    },
+    {
+      "id": 5,
+      "name": "BROCK",
+      "power": 5,
+      "gadgets": [],
+      "starPowers": [],
+      "gears": []
     }
   ]
 }
 "##;
+
+const BRAWLERS_JSON: &str = r#"{
+  "items": [
+    {"id": 0, "name": "SHELLY"},
+    {"id": 1, "name": "SPIKE"},
+    {"id": 20, "name": "BROCK"},
+    {"id": 21, "name": "MANDY"}
+  ]
+}"#;
 
 struct TempFixture {
     path: PathBuf,
@@ -71,17 +88,51 @@ struct TempFixture {
 
 impl TempFixture {
     fn new(label: &str) -> Self {
+        Self::with_contents(label, FIXTURE_JSON)
+    }
+
+    fn with_contents(label: &str, contents: &str) -> Self {
         let sequence = FIXTURE_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
             "bs-cli-fixture-{label}-{}-{sequence}.json",
             std::process::id()
         ));
-        fs::write(&path, FIXTURE_JSON).expect("write fixture");
+        fs::write(&path, contents).expect("write fixture");
         Self { path }
     }
 
     fn path_str(&self) -> &str {
         self.path.to_str().expect("utf-8 fixture path")
+    }
+}
+
+struct TempMeta {
+    path: PathBuf,
+}
+
+impl TempMeta {
+    fn new(label: &str, contents: &str) -> Self {
+        let sequence = FIXTURE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "bs-cli-meta-{label}-{}-{sequence}.toml",
+            std::process::id()
+        ));
+        fs::write(&path, contents).expect("write meta fixture");
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn path_str(&self) -> &str {
+        self.path.to_str().expect("utf-8 meta path")
+    }
+}
+
+impl Drop for TempMeta {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -135,6 +186,184 @@ fn plan_offline_json_exits_zero_and_emits_recommendations() {
     assert!(recommendations[0]["coin_cost"].is_number());
     assert!(recommendations[0]["pp_cost"].is_number());
     assert!(recommendations[0]["affordable_now"].is_boolean());
+    assert_eq!(parsed["unrated_count"], 1);
+    assert_eq!(parsed["total_owned_steps"], recommendations.len());
+    let brock = recommendations
+        .iter()
+        .find(|item| item["brawler_name"] == "Brock")
+        .expect("unrated Brock recommendation");
+    assert_eq!(brock["brawler_id"], 5);
+    assert_eq!(brock["is_rated"], false);
+}
+
+#[test]
+fn plan_rated_only_suppresses_unrated_rows_but_default_labels_them() {
+    let fixture = TempFixture::new("plan-rated-only");
+    let default_output = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "plan",
+            "--player-json",
+            fixture.path_str(),
+            "--meta",
+            "../../content/meta.toml",
+            "--format",
+            "table",
+        ])
+        .output()
+        .expect("run bs plan default");
+    assert!(
+        default_output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&default_output.stderr)
+    );
+    let default_stdout = String::from_utf8(default_output.stdout).expect("utf-8 stdout");
+    assert!(default_stdout.contains("Brock"));
+    assert!(default_stdout.contains("Unrated"));
+    assert!(default_stdout.contains("Showing"));
+
+    let rated_output = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "plan",
+            "--player-json",
+            fixture.path_str(),
+            "--meta",
+            "../../content/meta.toml",
+            "--format",
+            "table",
+            "--rated-only",
+        ])
+        .output()
+        .expect("run bs plan rated only");
+    assert!(
+        rated_output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&rated_output.stderr)
+    );
+    let rated_stdout = String::from_utf8(rated_output.stdout).expect("utf-8 stdout");
+    assert!(!rated_stdout.contains("Brock"));
+    assert!(!rated_stdout.contains("Unrated"));
+    assert!(rated_stdout.contains("Shelly"));
+}
+
+#[test]
+fn sync_roster_reports_missing_and_appends_only_missing_unrated_entries() {
+    let workspace_meta =
+        fs::read_to_string(manifest_dir().join("../../content/meta.toml")).expect("read meta.toml");
+    let meta = TempMeta::new("sync-roster", &workspace_meta);
+    let brawlers = TempFixture::with_contents("brawlers-sync", BRAWLERS_JSON);
+
+    let preview = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "sync-roster",
+            "--meta",
+            meta.path_str(),
+            "--brawlers-json",
+            brawlers.path_str(),
+        ])
+        .output()
+        .expect("run bs sync-roster preview");
+    assert!(
+        preview.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let preview_stdout = String::from_utf8(preview.stdout).expect("utf-8 stdout");
+    assert!(preview_stdout.contains("official_count: 4"));
+    assert!(preview_stdout.contains("in_meta: 2"));
+    assert!(preview_stdout.contains("missing_count: 2"));
+    assert!(preview_stdout.contains("Brock"));
+    assert!(preview_stdout.contains("Mandy"));
+    assert_eq!(
+        fs::read_to_string(meta.path()).expect("read preview meta"),
+        workspace_meta
+    );
+
+    let write = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "sync-roster",
+            "--meta",
+            meta.path_str(),
+            "--brawlers-json",
+            brawlers.path_str(),
+            "--write",
+        ])
+        .output()
+        .expect("run bs sync-roster write");
+    assert!(
+        write.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&write.stderr)
+    );
+    let updated = fs::read_to_string(meta.path()).expect("read updated meta");
+    assert!(updated.starts_with(&workspace_meta));
+    assert!(updated.contains("# Unrated scaffold — update tier/score from live meta"));
+    assert!(updated.contains("name = \"Brock\"\ntier = \"C\"\nscore = 0.50\nrated = false"));
+    assert!(updated.contains("name = \"Mandy\"\ntier = \"C\"\nscore = 0.50\nrated = false"));
+    assert_eq!(
+        updated
+            .lines()
+            .filter(|line| line.trim() == "name = \"Spike\"")
+            .count(),
+        1
+    );
+    assert_eq!(
+        updated
+            .lines()
+            .filter(|line| line.trim() == "name = \"Brock\"")
+            .count(),
+        1
+    );
+    assert_eq!(
+        updated
+            .lines()
+            .filter(|line| line.trim() == "name = \"Mandy\"")
+            .count(),
+        1
+    );
+
+    let second_write = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "sync-roster",
+            "--meta",
+            meta.path_str(),
+            "--brawlers-json",
+            brawlers.path_str(),
+            "--write",
+        ])
+        .output()
+        .expect("run bs sync-roster second write");
+    assert!(
+        second_write.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&second_write.stderr)
+    );
+    let second_stdout = String::from_utf8(second_write.stdout).expect("utf-8 stdout");
+    assert!(second_stdout.contains("missing_count: 0"));
+    assert_eq!(
+        fs::read_to_string(meta.path()).expect("read meta after second write"),
+        updated
+    );
+    let parent = meta.path().parent().expect("temp dir");
+    let file_name = meta
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("file name");
+    let leftover_temp = fs::read_dir(parent)
+        .expect("read temp dir")
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&format!(".{file_name}.tmp-"))
+        });
+    assert!(!leftover_temp, "temporary meta file left behind");
 }
 
 #[test]

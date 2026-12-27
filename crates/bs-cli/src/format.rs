@@ -32,6 +32,9 @@ pub struct PlanReport {
     pub coin_weight: f64,
     pub pp_weight: f64,
     pub include_buffies: bool,
+    pub include_unrated: bool,
+    pub unrated_count: usize,
+    pub total_owned_steps: usize,
     pub recommendations: Vec<UpgradeRecommendation>,
 }
 
@@ -226,6 +229,23 @@ fn plan_status_and_marker(
     }
 }
 
+fn tier_label(recommendation: &UpgradeRecommendation) -> String {
+    if recommendation.is_rated {
+        format!("{:?}", recommendation.tier)
+    } else {
+        "Unrated".to_string()
+    }
+}
+
+fn plan_footer(report: &PlanReport) -> String {
+    format!(
+        "Showing {} of {} owned upgrade steps ({} unrated).",
+        report.recommendations.len(),
+        report.total_owned_steps,
+        report.unrated_count
+    )
+}
+
 /// Render a [`PlanReport`] in the requested format.
 pub fn render_plan(report: &PlanReport, format: OutputFormat) -> String {
     match format {
@@ -252,12 +272,17 @@ fn render_plan_table(report: &PlanReport) -> String {
         "Budget: {}\n",
         budget_label(report.budget_coins, report.budget_pp)
     ));
-    out.push('\n');
+    out.push_str(&format!(
+        "Include unrated: {}\n\n",
+        if report.include_unrated { "yes" } else { "no" }
+    ));
 
     if report.recommendations.is_empty() {
         out.push_str(
             "No upgrade recommendations: the roster is fully maxed or has no matching meta entries.\n",
         );
+        out.push_str(&plan_footer(report));
+        out.push('\n');
         return out;
     }
 
@@ -288,7 +313,7 @@ fn render_plan_table(report: &PlanReport) -> String {
             vec![
                 (index + 1).to_string(),
                 recommendation.brawler_name.clone(),
-                format!("{:?}", recommendation.tier),
+                tier_label(recommendation),
                 format!("{:?}", recommendation.step),
                 format!(
                     "{}->{}",
@@ -304,8 +329,11 @@ fn render_plan_table(report: &PlanReport) -> String {
         .collect::<Vec<_>>();
 
     out.push_str(&render_table(&headers, &rows, &aligns));
+    out.push('\n');
+    out.push_str(&plan_footer(report));
+    out.push('\n');
     if budgets_passed {
-        out.push_str("\nBudget markers: [OK] affordable now, [Save] exceeds provided budget.\n");
+        out.push_str("Budget markers: [OK] affordable now, [Save] exceeds provided budget.\n");
     }
     out
 }
@@ -329,14 +357,17 @@ fn render_plan_md(report: &PlanReport) -> String {
         budget_label(report.budget_coins, report.budget_pp)
     ));
     out.push_str(&format!(
-        "- **Weights:** coin={}, pp={}, include_buffies={}\n\n",
-        report.coin_weight, report.pp_weight, report.include_buffies
+        "- **Weights:** coin={}, pp={}, include_buffies={}, include_unrated={}\n\n",
+        report.coin_weight, report.pp_weight, report.include_buffies, report.include_unrated
     ));
 
     if report.recommendations.is_empty() {
         out.push_str(&md_message_table(
             "No upgrade recommendations: the roster is fully maxed or has no matching meta entries.",
         ));
+        out.push('\n');
+        out.push_str(&plan_footer(report));
+        out.push('\n');
         return out;
     }
 
@@ -367,7 +398,7 @@ fn render_plan_md(report: &PlanReport) -> String {
             vec![
                 (index + 1).to_string(),
                 recommendation.brawler_name.clone(),
-                format!("{:?}", recommendation.tier),
+                tier_label(recommendation),
                 format!("{:?}", recommendation.step),
                 format!(
                     "{}->{}",
@@ -383,6 +414,9 @@ fn render_plan_md(report: &PlanReport) -> String {
         .collect::<Vec<_>>();
 
     out.push_str(&md_table(&headers, &rows, &aligns));
+    out.push('\n');
+    out.push_str(&plan_footer(report));
+    out.push('\n');
     out
 }
 
@@ -654,10 +688,13 @@ mod tests {
         name: &str,
         affordable_now: bool,
         roi_score: f64,
+        is_rated: bool,
     ) -> UpgradeRecommendation {
         UpgradeRecommendation {
             brawler_name: name.to_string(),
+            brawler_id: if is_rated { 42 } else { 7 },
             tier: MetaTier::S,
+            is_rated,
             step: UpgradeStepKind::PowerTo7Gadget,
             current_power: 6,
             target_power: 7,
@@ -687,9 +724,12 @@ mod tests {
             coin_weight: 1.0,
             pp_weight: 2.0,
             include_buffies: true,
+            include_unrated: true,
+            unrated_count: 1,
+            total_owned_steps: 2,
             recommendations: vec![
-                sample_recommendation("Spike", true, 0.001234),
-                sample_recommendation("Shelly | Alt", false, 0.000456),
+                sample_recommendation("Spike", true, 0.001234, true),
+                sample_recommendation("Shelly | Alt", false, 0.000456, false),
             ],
         }
     }
@@ -707,6 +747,7 @@ mod tests {
                     mode: "gemGrab".to_string(),
                     picks: vec![AccountPick {
                         brawler_name: "Spike".to_string(),
+                        brawler_id: 42,
                         power_level: 11,
                         fit_score: 0.9,
                         readiness: 1.0,
@@ -714,6 +755,7 @@ mod tests {
                     }],
                     upgrade_target: Some(AccountPick {
                         brawler_name: "Kenji".to_string(),
+                        brawler_id: 43,
                         power_level: 5,
                         fit_score: 0.92,
                         readiness: 1.0,
@@ -759,16 +801,24 @@ mod tests {
         assert!(table.contains("[Save]"));
         assert!(table.contains("Ready"));
         assert!(table.contains("Unlock"));
+        assert!(table.contains("Unrated"));
+        assert!(table.contains("Showing 2 of 2 owned upgrade steps"));
 
         let json = render_plan(&report, OutputFormat::Json);
         let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
         assert_eq!(parsed["player_tag"], "2PP0");
         assert_eq!(parsed["recommendations"].as_array().map(Vec::len), Some(2));
         assert_eq!(parsed["budget_coins"], 3000);
+        assert_eq!(parsed["recommendations"][1]["brawler_id"], 7);
+        assert_eq!(parsed["recommendations"][1]["is_rated"], false);
+        assert_eq!(parsed["total_owned_steps"], 2);
+        assert_eq!(parsed["unrated_count"], 1);
 
         let md = render_plan(&report, OutputFormat::Md);
         assert!(md.contains("# Upgrade Plan"));
         assert!(md.contains('|'));
+        assert!(md.contains("Unrated"));
+        assert!(md.contains("Showing 2 of 2 owned upgrade steps"));
         assert!(md.contains("Pipe \\| Tester"));
         assert!(md.contains("Shelly \\| Alt"));
     }
@@ -788,6 +838,7 @@ mod tests {
         assert_eq!(parsed["maps"][0]["map_name"], "Hard Rock Mine");
         assert_eq!(parsed["maps"][0]["active_event"], true);
         assert_eq!(parsed["maps"][0]["picks"][0]["brawler_name"], "Spike");
+        assert_eq!(parsed["maps"][0]["picks"][0]["brawler_id"], 42);
 
         let md = render_maps(&report, OutputFormat::Md);
         assert!(md.contains("## Hard Rock Mine"));

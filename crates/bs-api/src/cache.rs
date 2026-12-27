@@ -222,6 +222,7 @@ mod tests {
             name: name.to_string(),
             brawlers: vec![AccountBrawler {
                 name: "Shelly".to_string(),
+                id: 1,
                 power_level: 1,
                 owned_gadget: false,
                 owned_star_power: false,
