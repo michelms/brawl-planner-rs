@@ -1,0 +1,214 @@
+use serde::{Deserialize, Serialize};
+
+/// Owned buffie slots for a single brawler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BuffieState {
+    /// Number of buffies owned (clamped to `0..=MAX_BUFFIES` in helpers).
+    #[serde(default)]
+    pub owned: u8,
+}
+
+impl BuffieState {
+    pub const fn new(owned: u8) -> Self {
+        Self { owned }
+    }
+
+    /// Owned buffie count clamped to the valid maximum.
+    pub fn owned_count(&self) -> u8 {
+        self.owned.min(crate::costs::MAX_BUFFIES)
+    }
+
+    /// Missing buffie slots given the current owned count.
+    pub fn missing(&self) -> u8 {
+        crate::costs::MAX_BUFFIES.saturating_sub(self.owned_count())
+    }
+
+    /// Whether all buffie slots are owned.
+    pub fn is_maxed(&self) -> bool {
+        self.owned_count() >= crate::costs::MAX_BUFFIES
+    }
+}
+
+/// One brawler owned by the player's account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountBrawler {
+    pub name: String,
+    pub power_level: u8,
+    #[serde(default)]
+    pub owned_gadget: bool,
+    #[serde(default)]
+    pub owned_star_power: bool,
+    #[serde(default)]
+    pub owned_gears: u8,
+    #[serde(default)]
+    pub owned_hypercharge: bool,
+    #[serde(default)]
+    pub buffies: BuffieState,
+}
+
+/// Player account profile with the owned brawler roster.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PlayerProfile {
+    #[serde(default)]
+    pub player_tag: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub brawlers: Vec<AccountBrawler>,
+}
+
+/// Meta tier from D (weakest) through S (strongest).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+pub enum MetaTier {
+    #[default]
+    D,
+    C,
+    B,
+    A,
+    S,
+}
+
+impl MetaTier {
+    /// Normalized tier base score in `[0.2, 1.0]`.
+    pub const fn base_score(self) -> f64 {
+        match self {
+            Self::D => 0.2,
+            Self::C => 0.4,
+            Self::B => 0.6,
+            Self::A => 0.8,
+            Self::S => 1.0,
+        }
+    }
+}
+
+/// Meta rating for a brawler.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrawlerMeta {
+    pub name: String,
+    pub tier: MetaTier,
+    /// Normalized meta score in `[0.0, 1.0]`.
+    pub score: f64,
+}
+
+/// A brawler's fit score on one map/mode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MapPickScore {
+    pub brawler_name: String,
+    /// Fit score in `[0.0, 1.0]`.
+    pub score: f64,
+}
+
+/// Per-map/mode brawler fit scores.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MapModeMeta {
+    pub map_name: String,
+    pub mode: String,
+    #[serde(default)]
+    pub picks: Vec<MapPickScore>,
+}
+
+/// Full meta catalog: brawler ratings plus map/mode pick scores.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct MetaCatalog {
+    #[serde(default)]
+    pub brawlers: Vec<BrawlerMeta>,
+    #[serde(default)]
+    pub maps: Vec<MapModeMeta>,
+}
+
+/// The next actionable upgrade milestone for an owned brawler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UpgradeStepKind {
+    PowerTo7Gadget,
+    PowerTo9StarPower,
+    PowerTo11HyperCharge,
+    MissingGadget,
+    MissingStarPower,
+    MissingGears,
+    MissingHyperCharge,
+    Buffies,
+}
+
+/// Weights, optional budgets, and toggles for upgrade ranking.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpgradeConfig {
+    pub coin_weight: f64,
+    pub pp_weight: f64,
+    /// Available coins, when a budget is provided.
+    #[serde(default)]
+    pub owned_coins: Option<u32>,
+    /// Available Power Points, when a budget is provided.
+    #[serde(default)]
+    pub owned_pp: Option<u32>,
+    pub include_buffies: bool,
+}
+
+impl Default for UpgradeConfig {
+    fn default() -> Self {
+        Self {
+            coin_weight: 1.0,
+            pp_weight: 1.0,
+            owned_coins: None,
+            owned_pp: None,
+            include_buffies: true,
+        }
+    }
+}
+
+impl UpgradeConfig {
+    /// Whether a cost fits within the provided budgets.
+    ///
+    /// Returns `false` when no budgets are provided. When only one budget is
+    /// provided, only that resource is checked.
+    pub fn is_affordable(&self, coin_cost: u32, pp_cost: u32) -> bool {
+        let coins_ok = self.owned_coins.is_none_or(|owned| coin_cost <= owned);
+        let pp_ok = self.owned_pp.is_none_or(|owned| pp_cost <= owned);
+        match (self.owned_coins, self.owned_pp) {
+            (None, None) => false,
+            _ => coins_ok && pp_ok,
+        }
+    }
+}
+
+/// Ranked upgrade recommendation for one owned brawler.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpgradeRecommendation {
+    pub brawler_name: String,
+    pub tier: MetaTier,
+    pub step: UpgradeStepKind,
+    pub current_power: u8,
+    pub target_power: u8,
+    pub coin_cost: u32,
+    pub pp_cost: u32,
+    pub weighted_cost: f64,
+    pub meta_score: f64,
+    pub mode_coverage: usize,
+    pub milestone_gain: f64,
+    pub roi_score: f64,
+    pub affordable_now: bool,
+}
+
+/// A brawler pick for a map/mode.
+///
+/// When used as a `MapRecommendation::upgrade_target`, `readiness` is the
+/// projected fully-upgraded readiness (`1.0`) and `account_fit` is the projected
+/// fit score after upgrading.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountPick {
+    pub brawler_name: String,
+    pub power_level: u8,
+    pub fit_score: f64,
+    pub readiness: f64,
+    pub account_fit: f64,
+}
+
+/// Per-map/mode picks for the account plus an optional upgrade target.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MapRecommendation {
+    pub map_name: String,
+    pub mode: String,
+    pub picks: Vec<AccountPick>,
+    pub upgrade_target: Option<AccountPick>,
+}

@@ -1,0 +1,18 @@
+//! Pure Brawl Stars planning engine.
+//!
+//! This crate must remain free of I/O, network, clock, and environment access.
+//! Its only dependencies are `serde` and `thiserror`.
+
+pub mod costs;
+pub mod error;
+pub mod map_picker;
+pub mod model;
+pub mod tag;
+pub mod upgrade;
+
+pub use costs::*;
+pub use error::CoreError;
+pub use map_picker::{readiness_multiplier, recommend_by_map_mode};
+pub use model::*;
+pub use tag::{encode_tag_for_url, normalize_player_tag};
+pub use upgrade::{rank_upgrades, validate_meta_catalog};
