@@ -9,6 +9,7 @@ pub const DEFAULT_API_BASE_URL: &str = "https://bsproxy.royaleapi.dev/v1";
 
 pub const API_KEY_ENV: &str = "BS_API_KEY";
 pub const API_BASE_URL_ENV: &str = "BS_API_BASE_URL";
+pub const ALLOWED_ORIGINS_ENV: &str = "BS_ALLOWED_ORIGINS";
 
 /// Errors while loading or parsing an optional `.env` file.
 ///

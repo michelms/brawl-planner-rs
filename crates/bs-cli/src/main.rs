@@ -4,7 +4,9 @@ mod format;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bs_core::{MetaCatalog, PlayerProfile, UpgradeConfig};
 use bs_data::{
@@ -14,8 +16,8 @@ use bs_data::{
 use clap::{Args, Parser, Subcommand};
 
 use crate::env::{
-    API_BASE_URL_ENV, API_KEY_ENV, DEFAULT_API_BASE_URL, EnvLoadError, load_dotenv_optional,
-    resolve_setting,
+    ALLOWED_ORIGINS_ENV, API_BASE_URL_ENV, API_KEY_ENV, DEFAULT_API_BASE_URL, EnvLoadError,
+    load_dotenv_optional, resolve_setting,
 };
 use crate::format::{
     ActiveEventEntry, ActiveEventsReport, MapReportEntry, MapsReport, OutputFormat, PlanReport,
@@ -23,10 +25,15 @@ use crate::format::{
 };
 
 #[derive(Debug, Parser)]
-#[command(name = "bs", version, about = "Brawl Stars account planning CLI")]
+#[command(
+    name = "bs",
+    version,
+    about = "Brawl Stars account planning CLI",
+    arg_required_else_help = true
+)]
 struct Cli {
     #[command(subcommand)]
-    command: Option<Commands>,
+    command: Commands,
 }
 
 #[derive(Debug, Subcommand)]
@@ -37,6 +44,8 @@ enum Commands {
     Maps(MapsArgs),
     /// Cross-reference the active event rotation with the meta catalog.
     Active(ActiveArgs),
+    /// Serve the Axum 0.8 web app and JSON API.
+    Serve(ServeArgs),
 }
 
 #[derive(Debug, Clone, Args)]
@@ -144,6 +153,20 @@ struct ActiveArgs {
     events_json: Option<PathBuf>,
 }
 
+#[derive(Debug, Args)]
+struct ServeArgs {
+    #[command(flatten)]
+    common: CommonArgs,
+
+    /// Host/IP to bind the web server to.
+    #[arg(long, default_value = "127.0.0.1")]
+    host: String,
+
+    /// Port to bind the web server to.
+    #[arg(long, default_value_t = 8501)]
+    port: u16,
+}
+
 #[derive(Debug)]
 enum CliError {
     Env(EnvLoadError),
@@ -154,6 +177,7 @@ enum CliError {
     },
     InvalidInput(String),
     MissingApiKey(String),
+    Server(std::io::Error),
 }
 
 impl fmt::Display for CliError {
@@ -164,6 +188,7 @@ impl fmt::Display for CliError {
             Self::Io { path, source } => write!(f, "I/O error for '{path}': {source}"),
             Self::InvalidInput(message) => write!(f, "invalid input: {message}"),
             Self::MissingApiKey(message) => write!(f, "{message}"),
+            Self::Server(source) => write!(f, "server error: {source}"),
         }
     }
 }
@@ -174,6 +199,7 @@ impl std::error::Error for CliError {
             Self::Env(error) => Some(error),
             Self::Data(error) => Some(error),
             Self::Io { source, .. } => Some(source),
+            Self::Server(source) => Some(source),
             Self::InvalidInput(_) | Self::MissingApiKey(_) => None,
         }
     }
@@ -202,7 +228,7 @@ struct LoadedPlayer {
     trophy_summary: TrophySummary,
 }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     run(cli).await?;
@@ -210,14 +236,11 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn run(cli: Cli) -> Result<(), CliError> {
-    let Some(command) = cli.command else {
-        println!("bs workspace ready");
-        return Ok(());
-    };
-    match command {
+    match cli.command {
         Commands::Plan(args) => run_plan(args).await,
         Commands::Maps(args) => run_maps(args).await,
         Commands::Active(args) => run_active(args).await,
+        Commands::Serve(args) => run_serve(args).await,
     }
 }
 
@@ -540,4 +563,50 @@ async fn run_active(args: ActiveArgs) -> Result<(), CliError> {
 
     print!("{}", render_active(&report, args.common.format));
     Ok(())
+}
+
+fn load_allowed_origins(env_map: &BTreeMap<String, String>) -> Vec<String> {
+    resolve_setting(ALLOWED_ORIGINS_ENV, |key| std::env::var(key).ok(), env_map)
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|origin| !origin.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
+}
+
+async fn resolve_bind_addr(host: &str, port: u16) -> Result<SocketAddr, CliError> {
+    let mut addrs = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|source| {
+            CliError::InvalidInput(format!("invalid listen address {host}:{port}: {source}"))
+        })?;
+    addrs.next().ok_or_else(|| {
+        CliError::InvalidInput(format!("could not resolve listen address {host}:{port}"))
+    })
+}
+
+async fn run_serve(args: ServeArgs) -> Result<(), CliError> {
+    let env_map = load_env_map(&args.common.env_file)?;
+    let base_url = resolve_base_url(&args.common, &env_map);
+    let api_key = resolve_api_key(&env_map)?;
+    let meta = load_meta_catalog(&args.common.meta)?;
+
+    let client = BrawlClient::new(BrawlClientConfig {
+        base_url,
+        api_key,
+        cache_dir: args.common.cache_dir.clone(),
+        player_ttl_secs: bs_api::DEFAULT_PLAYER_TTL_SECS,
+        static_ttl_secs: bs_api::DEFAULT_EVENTS_TTL_SECS,
+    })?;
+    let data_source = Arc::new(bs_api::BrawlDataSource::new(client));
+    let state = Arc::new(bs_api::AppState::new(Arc::new(meta), None, data_source));
+    let allowed_origins = load_allowed_origins(&env_map);
+    let addr = resolve_bind_addr(&args.host, args.port).await?;
+
+    bs_api::serve(addr, state, &allowed_origins)
+        .await
+        .map_err(CliError::Server)
 }

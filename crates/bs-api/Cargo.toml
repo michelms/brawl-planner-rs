@@ -1,0 +1,21 @@
+[package]
+name = "bs-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bs-core = { path = "../bs-core" }
+bs-data = { path = "../bs-data" }
+async-trait.workspace = true
+axum.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync"] }
+tower-http.workspace = true
+tower_governor.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tower.workspace = true

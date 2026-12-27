@@ -104,21 +104,46 @@ fn build_endpoint_url(base_url: &str, endpoint: &str) -> Result<String, DataErro
     Ok(format!("{trimmed_base}/{trimmed_endpoint}"))
 }
 
-/// Map an upstream HTTP status into a sanitized domain error.
-pub fn map_status_error(
+fn parse_error_reason(body_bytes: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(body_bytes).ok()?;
+    value
+        .get("reason")
+        .and_then(|reason| reason.as_str())
+        .map(|reason| reason.trim().to_string())
+}
+
+/// Map an upstream HTTP status into a sanitized domain error, using the
+/// Supercell error `reason` field on HTTP 403 to distinguish an invalid IP from
+/// invalid API credentials. The raw body is never included in the error.
+pub fn map_status_error_with_body(
     status_code: u16,
     url: &str,
     player_tag: Option<&str>,
     retry_after_secs: Option<u64>,
+    body_bytes: &[u8],
 ) -> DataError {
     match status_code {
-        403 => DataError::UnauthorizedIp {
-            status: status_code,
-            hint: "Check your IP whitelist in the Brawl Stars developer portal. \
-                   When using https://bsproxy.royaleapi.dev/v1, whitelist the proxy IP \
-                   45.79.218.79; when calling https://api.brawlstars.com directly, \
-                   whitelist your own public IP."
-                .to_string(),
+        403 => match parse_error_reason(body_bytes).as_deref() {
+            Some("accessDenied") => DataError::InvalidCredentials {
+                status: status_code,
+                hint: "Check that BS_API_KEY is a valid Brawl Stars developer API key \
+                       and is sent as a Bearer token."
+                    .to_string(),
+            },
+            Some("accessDenied.invalidIp") | None => DataError::UnauthorizedIp {
+                status: status_code,
+                hint: "Check your IP whitelist in the Brawl Stars developer portal. \
+                       When using https://bsproxy.royaleapi.dev/v1, whitelist the proxy IP \
+                       45.79.218.79; when calling https://api.brawlstars.com directly, \
+                       whitelist your own public IP."
+                    .to_string(),
+            },
+            Some(_) => DataError::InvalidCredentials {
+                status: status_code,
+                hint: "The game API rejected the request credentials or authorization. \
+                       Check BS_API_KEY and the developer portal configuration."
+                    .to_string(),
+            },
         },
         404 => DataError::PlayerNotFound {
             tag: player_tag.unwrap_or("unknown").to_string(),
@@ -129,6 +154,16 @@ pub fn map_status_error(
             url: url.to_string(),
         },
     }
+}
+
+/// Map an upstream HTTP status into a sanitized domain error without a body.
+pub fn map_status_error(
+    status_code: u16,
+    url: &str,
+    player_tag: Option<&str>,
+    retry_after_secs: Option<u64>,
+) -> DataError {
+    map_status_error_with_body(status_code, url, player_tag, retry_after_secs, &[])
 }
 
 /// Parse an official player response and map it into a `PlayerProfile`.
@@ -343,11 +378,16 @@ impl BrawlClient {
         let status = response.status();
         if status != reqwest::StatusCode::OK {
             let retry_after_secs = parse_retry_after(response.headers());
-            return Err(map_status_error(
+            let body = match response.bytes().await {
+                Ok(bytes) => bytes.to_vec(),
+                Err(_) => Vec::new(),
+            };
+            return Err(map_status_error_with_body(
                 status.as_u16(),
                 url,
                 player_tag,
                 retry_after_secs,
+                &body,
             ));
         }
 
@@ -619,6 +659,43 @@ mod tests {
                 assert_eq!(error_url, url);
             }
             other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn map_status_error_with_body_distinguishes_access_denied_reasons() {
+        let url = "https://api.brawlstars.com/v1/players/%232PP0";
+
+        let invalid_ip = map_status_error_with_body(
+            403,
+            url,
+            Some("2PP0"),
+            None,
+            br#"{"reason":"accessDenied.invalidIp","message":"SECRET_CANARY_INVALID_IP"}"#,
+        );
+        match invalid_ip {
+            DataError::UnauthorizedIp { status, hint } => {
+                assert_eq!(status, 403);
+                assert!(hint.contains("45.79.218.79"));
+                assert!(!hint.contains("SECRET_CANARY_INVALID_IP"));
+            }
+            other => panic!("expected UnauthorizedIp, got {other:?}"),
+        }
+
+        let invalid_credentials = map_status_error_with_body(
+            403,
+            url,
+            Some("2PP0"),
+            None,
+            br#"{"reason":"accessDenied","message":"SECRET_CANARY_ACCESS_DENIED"}"#,
+        );
+        match invalid_credentials {
+            DataError::InvalidCredentials { status, hint } => {
+                assert_eq!(status, 403);
+                assert!(hint.contains("BS_API_KEY"));
+                assert!(!hint.contains("SECRET_CANARY_ACCESS_DENIED"));
+            }
+            other => panic!("expected InvalidCredentials, got {other:?}"),
         }
     }
 
