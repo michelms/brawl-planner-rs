@@ -7,3 +7,9 @@ publish.workspace = true
 
 [dependencies]
 bs-core = { path = "../bs-core" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+tokio.workspace = true

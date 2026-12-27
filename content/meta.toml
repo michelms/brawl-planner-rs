@@ -1,0 +1,112 @@
+# Illustrative starter meta snapshot for brawl-planner-rs.
+#
+# These are editable PLACEHOLDER scores for local development and testing.
+# They are NOT live December 2026 win-rate telemetry or official balance data.
+# Replace with your own analysis before making real upgrade decisions.
+#
+# Brawler names use canonical Title Case to match the bs-data API
+# normalization (the official API returns uppercase names such as "SHELLY").
+
+# --- Brawler ratings -------------------------------------------------------
+
+[[brawlers]]
+name = "Spike"
+tier = "S"
+score = 0.95
+
+[[brawlers]]
+name = "Kenji"
+tier = "S"
+score = 0.92
+
+[[brawlers]]
+name = "Mico"
+tier = "S"
+score = 0.90
+
+[[brawlers]]
+name = "Piper"
+tier = "A"
+score = 0.84
+
+[[brawlers]]
+name = "Byron"
+tier = "A"
+score = 0.82
+
+[[brawlers]]
+name = "Melodie"
+tier = "A"
+score = 0.80
+
+[[brawlers]]
+name = "Colt"
+tier = "B"
+score = 0.68
+
+[[brawlers]]
+name = "Shelly"
+tier = "B"
+score = 0.66
+
+[[brawlers]]
+name = "Bull"
+tier = "B"
+score = 0.64
+
+[[brawlers]]
+name = "Edgar"
+tier = "C"
+score = 0.48
+
+[[brawlers]]
+name = "Crow"
+tier = "C"
+score = 0.45
+
+[[brawlers]]
+name = "Nita"
+tier = "D"
+score = 0.28
+
+# --- Classic map/mode snapshot --------------------------------------------
+
+[[maps]]
+map_name = "Hard Rock Mine"
+mode = "gemGrab"
+picks = [
+  { brawler_name = "Spike", score = 0.90 },
+  { brawler_name = "Piper", score = 0.78 },
+  { brawler_name = "Shelly", score = 0.72 },
+  { brawler_name = "Byron", score = 0.70 },
+]
+
+[[maps]]
+map_name = "Center Stage"
+mode = "brawlBall"
+picks = [
+  { brawler_name = "Kenji", score = 0.91 },
+  { brawler_name = "Melodie", score = 0.86 },
+  { brawler_name = "Bull", score = 0.74 },
+  { brawler_name = "Colt", score = 0.72 },
+]
+
+[[maps]]
+map_name = "Goldarm Gulch"
+mode = "knockout"
+picks = [
+  { brawler_name = "Piper", score = 0.88 },
+  { brawler_name = "Byron", score = 0.85 },
+  { brawler_name = "Kenji", score = 0.80 },
+  { brawler_name = "Crow", score = 0.69 },
+]
+
+[[maps]]
+map_name = "Ring of Fire"
+mode = "hotZone"
+picks = [
+  { brawler_name = "Mico", score = 0.89 },
+  { brawler_name = "Melodie", score = 0.83 },
+  { brawler_name = "Spike", score = 0.79 },
+  { brawler_name = "Edgar", score = 0.67 },
+]
