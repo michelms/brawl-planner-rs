@@ -261,7 +261,7 @@ pub fn rank_upgrades(
             continue;
         };
         let Some(brawler_meta) = meta_by_name.get(brawler.name.as_str()) else {
-            return Err(CoreError::UnknownBrawler(brawler.name.clone()));
+            continue;
         };
 
         let weighted_cost = f64::from(milestone.coin_cost) * config.coin_weight
@@ -687,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_owned_brawler_errors() {
+    fn unknown_owned_brawler_is_skipped() {
         let player = PlayerProfile {
             player_tag: String::new(),
             name: String::new(),
@@ -697,8 +697,41 @@ mod tests {
             brawlers: vec![],
             maps: vec![],
         };
+        let recommendations =
+            rank_upgrades(&player, &meta, &UpgradeConfig::default()).expect("skip unrated");
+        assert!(recommendations.is_empty());
+    }
+
+    #[test]
+    fn skips_unrated_brawler_and_keeps_rated_brawler() {
+        let player = PlayerProfile {
+            player_tag: String::new(),
+            name: String::new(),
+            brawlers: vec![brawler("Brock", 5), brawler("Spike", 6)],
+        };
+        let meta = MetaCatalog {
+            brawlers: vec![meta_brawler("Spike", MetaTier::S, 0.95)],
+            maps: vec![],
+        };
+
+        let recommendations =
+            rank_upgrades(&player, &meta, &UpgradeConfig::default()).expect("skip unrated");
+        assert_eq!(recommendations.len(), 1);
+        assert_eq!(recommendations[0].brawler_name, "Spike");
+
+        let meta_with_unknown_pick = MetaCatalog {
+            brawlers: vec![meta_brawler("Spike", MetaTier::S, 0.95)],
+            maps: vec![MapModeMeta {
+                map_name: "Map".to_string(),
+                mode: "Mode".to_string(),
+                picks: vec![MapPickScore {
+                    brawler_name: "Ghost".to_string(),
+                    score: 0.5,
+                }],
+            }],
+        };
         assert!(matches!(
-            rank_upgrades(&player, &meta, &UpgradeConfig::default()),
+            validate_meta_catalog(&meta_with_unknown_pick),
             Err(CoreError::UnknownBrawler(_))
         ));
     }
