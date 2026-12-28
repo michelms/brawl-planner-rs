@@ -1,0 +1,79 @@
+name: iOS Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: 'Optional HTTPS API base URL for --dart-define'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  ios-ipa:
+    name: Build unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Validate API base URL
+        env:
+          API_BASE_URL: ${{ inputs.api_base_url }}
+        run: |
+          set -euo pipefail
+          if [ -n "$API_BASE_URL" ]; then
+            case "$API_BASE_URL" in
+              https://*) ;;
+              *)
+                echo "api_base_url must start with https://" >&2
+                exit 1
+                ;;
+            esac
+          fi
+
+      - name: Test and build unsigned iOS app
+        env:
+          API_BASE_URL: ${{ inputs.api_base_url }}
+        run: |
+          set -euo pipefail
+          cd mobile
+          flutter pub get
+          flutter analyze --fatal-infos
+          flutter test
+          args=(build ios --release --no-codesign)
+          if [ -n "$API_BASE_URL" ]; then
+            args+=("--dart-define=BS_API_BASE_URL=$API_BASE_URL")
+          fi
+          flutter "${args[@]}"
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          cd mobile
+          rm -rf build/ios/ipa-unsigned
+          mkdir -p build/ios/ipa-unsigned/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa-unsigned/Payload/
+          (cd build/ios/ipa-unsigned && zip -qry app-unsigned.ipa Payload)
+
+      - name: Show IPA size
+        run: ls -lh build/ios/ipa-unsigned/app-unsigned.ipa
+        working-directory: mobile
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: bs-mobile-ios-unsigned-ipa
+          path: mobile/build/ios/ipa-unsigned/app-unsigned.ipa
+          retention-days: 7
+          if-no-files-found: error

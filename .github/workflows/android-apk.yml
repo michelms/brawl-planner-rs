@@ -1,0 +1,75 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'Flutter build mode'
+        type: choice
+        options:
+          - debug
+          - release
+        default: debug
+      api_base_url:
+        description: 'Optional HTTPS API base URL for --dart-define'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  android-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Validate and build APK
+        env:
+          BUILD_MODE: ${{ inputs.build_mode }}
+          API_BASE_URL: ${{ inputs.api_base_url }}
+        run: |
+          set -euo pipefail
+          if [ "$BUILD_MODE" != "debug" ] && [ "$BUILD_MODE" != "release" ]; then
+            echo "Unsupported build_mode: $BUILD_MODE" >&2
+            exit 1
+          fi
+          if [ "$BUILD_MODE" = "release" ] && [ -n "$API_BASE_URL" ]; then
+            case "$API_BASE_URL" in
+              https://*) ;;
+              *)
+                echo "api_base_url must start with https:// for release builds" >&2
+                exit 1
+                ;;
+            esac
+          fi
+          cd mobile
+          flutter pub get
+          args=(build apk "--$BUILD_MODE")
+          if [ -n "$API_BASE_URL" ]; then
+            args+=("--dart-define=BS_API_BASE_URL=$API_BASE_URL")
+          fi
+          flutter "${args[@]}"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: bs-mobile-${{ inputs.build_mode }}-apk
+          path: mobile/build/app/outputs/flutter-apk/app-${{ inputs.build_mode }}.apk
+          retention-days: 7
+          if-no-files-found: error
