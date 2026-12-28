@@ -635,7 +635,12 @@ async fn health_returns_disclaimer_and_catalog_counts() {
         duplicate_live_events(),
         false,
     ));
-    let router = build_router(test_state(fake), &[], false);
+    let state = test_state(fake);
+    let expected_brawler_count = state.meta.brawlers.len();
+    let expected_map_count = state.meta.maps.len();
+    assert!(expected_brawler_count > 0);
+    assert!(expected_map_count > 0);
+    let router = build_router(state, &[], false);
     let response = router
         .oneshot(request(Method::GET, "/api/v1/health"))
         .await
@@ -646,8 +651,8 @@ async fn health_returns_disclaimer_and_catalog_counts() {
 
     assert_eq!(json["status"], "ok");
     assert_eq!(json["service"], "brawl-planner-rs");
-    assert_eq!(json["meta_brawler_count"], 12);
-    assert_eq!(json["meta_map_count"], 4);
+    assert_eq!(json["meta_brawler_count"], expected_brawler_count);
+    assert_eq!(json["meta_map_count"], expected_map_count);
     assert_eq!(json["player_cache_ttl_secs"], 180);
     assert_eq!(json["events_cache_ttl_secs"], 300);
     assert_eq!(json["disclaimer"], DISCLAIMER);
