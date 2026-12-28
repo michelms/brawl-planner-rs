@@ -12,6 +12,7 @@ const STEP_LABELS = {
 };
 
 const state = { tag: null, health: null };
+const failedIconIds = new Set();
 
 function byId(id) {
   return document.getElementById(id);
@@ -58,8 +59,30 @@ function brawlerInitials(name) {
 
 function createBrawlerIdentity(name, brawlerId, isRated) {
   const wrapper = el("div", "brawler-identity");
-  const avatar = el("span", "brawler-avatar", brawlerInitials(name));
+  const initials = brawlerInitials(name);
+  const avatar = el("span", "brawler-avatar");
   avatar.setAttribute("data-brawler-id", String(brawlerId ?? ""));
+  if (Number.isInteger(brawlerId) && brawlerId > 0 && !failedIconIds.has(brawlerId)) {
+    const img = document.createElement("img");
+    img.className = "brawler-avatar-img";
+    img.src = "/api/v1/brawlers/" + String(brawlerId) + "/icon";
+    img.alt = "";
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.addEventListener(
+      "error",
+      () => {
+        failedIconIds.add(brawlerId);
+        avatar.replaceChildren(document.createTextNode(initials));
+        avatar.classList.add("brawler-avatar-fallback");
+      },
+      { once: true }
+    );
+    avatar.replaceChildren(img);
+  } else {
+    avatar.textContent = initials;
+    avatar.classList.add("brawler-avatar-fallback");
+  }
   const label = el("span", "brawler-name", name);
   const parts = [avatar, label];
   if (isRated === false) {

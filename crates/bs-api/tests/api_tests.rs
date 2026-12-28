@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -9,8 +10,8 @@ use axum::extract::ConnectInfo;
 use axum::http::{HeaderValue, Method, Request, StatusCode, header};
 use axum::response::Response;
 use bs_api::{
-    ApiError, AppState, CONTENT_SECURITY_POLICY, DISCLAIMER, GroupedEvent, PlayerDataSource,
-    build_router,
+    ApiError, AppState, CONTENT_SECURITY_POLICY, DISCLAIMER, GroupedEvent, IconDataSource,
+    PlayerDataSource, build_router,
 };
 use bs_core::{AccountBrawler, BuffieState, PlayerProfile};
 use bs_data::{EventWindowDto, load_meta_catalog, map_status_error_with_body};
@@ -56,6 +57,43 @@ impl PlayerDataSource for FakeSource {
     async fn get_active_events(&self) -> Result<Vec<GroupedEvent>, ApiError> {
         self.events_calls.fetch_add(1, Ordering::SeqCst);
         Ok(self.events.clone())
+    }
+}
+
+struct FakeIconSource {
+    url_map_calls: AtomicUsize,
+    icon_calls: AtomicUsize,
+    urls: HashMap<u64, String>,
+    bytes: Vec<u8>,
+    content_type: &'static str,
+}
+
+impl FakeIconSource {
+    fn new(urls: HashMap<u64, String>) -> Self {
+        Self {
+            url_map_calls: AtomicUsize::new(0),
+            icon_calls: AtomicUsize::new(0),
+            urls,
+            bytes: b"\x89PNG\r\n\x1a\nfake-icon-payload".to_vec(),
+            content_type: "image/png",
+        }
+    }
+}
+
+#[async_trait]
+impl IconDataSource for FakeIconSource {
+    async fn get_icon_url_map(&self) -> Result<HashMap<u64, String>, ApiError> {
+        self.url_map_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.urls.clone())
+    }
+
+    async fn get_icon_bytes(&self, url: &str) -> Result<Option<(Vec<u8>, &'static str)>, ApiError> {
+        self.icon_calls.fetch_add(1, Ordering::SeqCst);
+        if self.urls.values().any(|candidate| candidate == url) {
+            Ok(Some((self.bytes.clone(), self.content_type)))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -135,6 +173,17 @@ fn test_state(source: Arc<FakeSource>) -> Arc<AppState> {
     let meta = load_meta_catalog(&meta_path).expect("load workspace meta.toml");
     let data_source: Arc<dyn PlayerDataSource> = source;
     Arc::new(AppState::new(Arc::new(meta), None, data_source))
+}
+
+fn test_state_with_icons(
+    source: Arc<FakeSource>,
+    icon_source: Arc<FakeIconSource>,
+) -> Arc<AppState> {
+    let meta_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/meta.toml");
+    let meta = load_meta_catalog(&meta_path).expect("load workspace meta.toml");
+    let data_source: Arc<dyn PlayerDataSource> = source;
+    let icon_data_source: Arc<dyn IconDataSource> = icon_source;
+    Arc::new(AppState::new(Arc::new(meta), None, data_source).with_icon_source(icon_data_source))
 }
 
 fn request(method: Method, uri: &str) -> Request<Body> {
@@ -233,9 +282,14 @@ async fn static_routes_return_mime_security_headers_and_safe_dom() {
             assert!(text.contains("createBrawlerIdentity"));
             assert!(text.contains("brawler-avatar"));
             assert!(text.contains("data-brawler-id"));
+            assert!(text.contains("brawler-avatar-img"));
+            assert!(text.contains("failedIconIds"));
         }
         if uri == "/styles.css" {
             assert!(text.contains(".brawler-avatar"));
+            assert!(text.contains(".brawler-avatar-img"));
+            assert!(text.contains("object-fit: cover;"));
+            assert!(text.contains("overflow: hidden;"));
         }
     }
 }
@@ -330,6 +384,149 @@ async fn index_and_stylesheet_expose_favicon_and_aligned_panel_rules() {
     assert!(css.contains("justify-content: space-between;"));
     assert!(css.contains("gap: 16px;"));
     assert!(css.contains(".brawler-avatar"));
+}
+
+#[tokio::test]
+async fn brawler_icon_serves_cached_png_with_security_headers() {
+    let urls = HashMap::from([(
+        16_000_000_u64,
+        "https://cdn.brawlify.com/brawlers/borderless/16000000.png".to_string(),
+    )]);
+    let icon_source = Arc::new(FakeIconSource::new(urls));
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(
+        test_state_with_icons(fake, Arc::clone(&icon_source)),
+        &[],
+        false,
+    );
+
+    let first = router
+        .clone()
+        .oneshot(request(Method::GET, "/api/v1/brawlers/16000000/icon"))
+        .await
+        .expect("first icon response");
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(
+        first
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("image/png")
+    );
+    assert_eq!(
+        first
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok()),
+        Some("public, max-age=86400")
+    );
+    assert_eq!(
+        first
+            .headers()
+            .get("x-content-type-options")
+            .and_then(|value| value.to_str().ok()),
+        Some("nosniff")
+    );
+    assert_eq!(
+        first
+            .headers()
+            .get("content-security-policy")
+            .and_then(|value| value.to_str().ok()),
+        Some(CONTENT_SECURITY_POLICY)
+    );
+    let first_body = body_bytes(first).await;
+    assert!(first_body.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let second = router
+        .oneshot(request(Method::GET, "/api/v1/brawlers/16000000/icon"))
+        .await
+        .expect("second icon response");
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(body_bytes(second).await, first_body);
+    assert_eq!(icon_source.url_map_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(icon_source.icon_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn unknown_brawler_icon_returns_404_and_negative_caches() {
+    let urls = HashMap::from([(
+        16_000_000_u64,
+        "https://cdn.brawlify.com/brawlers/borderless/16000000.png".to_string(),
+    )]);
+    let icon_source = Arc::new(FakeIconSource::new(urls));
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(
+        test_state_with_icons(fake, Arc::clone(&icon_source)),
+        &[],
+        false,
+    );
+
+    for _ in 0..2 {
+        let response = router
+            .clone()
+            .oneshot(request(Method::GET, "/api/v1/brawlers/16999999/icon"))
+            .await
+            .expect("unknown icon response");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    assert_eq!(icon_source.url_map_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(icon_source.icon_calls.load(Ordering::SeqCst), 0);
+
+    let invalid = router
+        .clone()
+        .oneshot(request(Method::GET, "/api/v1/brawlers/not-a-number/icon"))
+        .await
+        .expect("invalid id icon response");
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    let zero = router
+        .oneshot(request(Method::GET, "/api/v1/brawlers/0/icon"))
+        .await
+        .expect("zero id icon response");
+    assert_eq!(zero.status(), StatusCode::NOT_FOUND);
+    assert_eq!(icon_source.url_map_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(icon_source.icon_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn forty_brawler_icons_bypass_supercell_rate_limit() {
+    let urls: HashMap<u64, String> = (16_000_001_u64..=16_000_040_u64)
+        .map(|id| {
+            (
+                id,
+                format!("https://cdn.brawlify.com/brawlers/borderless/{id}.png"),
+            )
+        })
+        .collect();
+    let icon_source = Arc::new(FakeIconSource::new(urls));
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(
+        test_state_with_icons(fake, Arc::clone(&icon_source)),
+        &[],
+        true,
+    );
+
+    for id in 16_000_001_u64..=16_000_040_u64 {
+        let response = router
+            .clone()
+            .oneshot(request(Method::GET, &format!("/api/v1/brawlers/{id}/icon")))
+            .await
+            .expect("icon response");
+        assert_eq!(response.status(), StatusCode::OK, "id: {id}");
+    }
+    assert_eq!(icon_source.url_map_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(icon_source.icon_calls.load(Ordering::SeqCst), 40);
 }
 
 #[tokio::test]
@@ -589,7 +786,7 @@ async fn rate_limiter_returns_429_after_burst_quota() {
     for _ in 0..64 {
         let response = router
             .clone()
-            .oneshot(request(Method::GET, "/api/v1/health"))
+            .oneshot(request(Method::GET, "/api/v1/events/active"))
             .await
             .expect("rate-limited response");
         if response.status() == StatusCode::TOO_MANY_REQUESTS {

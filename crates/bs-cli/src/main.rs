@@ -12,8 +12,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bs_core::{MetaCatalog, PlayerProfile, UpgradeConfig};
 use bs_data::{
-    BrawlClient, BrawlClientConfig, BrawlerInfoDto, DataError, EventRotationItemDto,
-    load_meta_catalog, normalize_brawler_name, parse_brawlers_json, parse_events_rotation_json,
+    BrawlApiClient, BrawlApiClientConfig, BrawlClient, BrawlClientConfig, BrawlerInfoDto,
+    DataError, EventRotationItemDto, load_meta_catalog, normalize_brawler_name,
+    parse_brawlers_json, parse_events_rotation_json,
 };
 use clap::{Args, Parser, Subcommand};
 
@@ -785,7 +786,16 @@ async fn run_serve(args: ServeArgs) -> Result<(), CliError> {
         static_ttl_secs: bs_api::DEFAULT_EVENTS_TTL_SECS,
     })?;
     let data_source = Arc::new(bs_api::BrawlDataSource::new(client));
-    let state = Arc::new(bs_api::AppState::new(Arc::new(meta), None, data_source));
+
+    let brawlapi_config = BrawlApiClientConfig {
+        cache_dir: args.common.cache_dir.clone(),
+        ..BrawlApiClientConfig::default()
+    };
+    let brawlapi_client = BrawlApiClient::new(brawlapi_config)?;
+    let icon_source = Arc::new(bs_api::BrawlIconDataSource::new(brawlapi_client));
+    let state = Arc::new(
+        bs_api::AppState::new(Arc::new(meta), None, data_source).with_icon_source(icon_source),
+    );
     let allowed_origins = load_allowed_origins(&env_map);
     let addr = resolve_bind_addr(&args.host, args.port).await?;
 

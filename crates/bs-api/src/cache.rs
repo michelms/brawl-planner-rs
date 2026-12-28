@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -12,6 +12,11 @@ pub use bs_data::GroupedEventDto as GroupedEvent;
 pub const DEFAULT_PLAYER_TTL_SECS: u64 = 180;
 pub const DEFAULT_EVENTS_TTL_SECS: u64 = 300;
 pub const DEFAULT_MAX_ENTRIES: usize = 512;
+
+pub const ICON_CACHE_MAX_ENTRIES: usize = 160;
+pub const ICON_HIT_TTL_SECS: u64 = 86_400;
+pub const ICON_MISS_TTL_SECS: u64 = 3_600;
+pub const ICON_URL_MAP_TTL_SECS: u64 = 86_400;
 
 const EVENTS_KEY: &str = "events:active";
 
@@ -31,6 +36,13 @@ pub fn now_epoch_secs() -> u64 {
 pub trait PlayerDataSource: Send + Sync {
     async fn get_player(&self, normalized_tag: &str) -> Result<PlayerProfile, ApiError>;
     async fn get_active_events(&self) -> Result<Vec<GroupedEvent>, ApiError>;
+}
+
+/// Source abstraction for brawler portrait URLs and image bytes.
+#[async_trait]
+pub trait IconDataSource: Send + Sync {
+    async fn get_icon_url_map(&self) -> Result<HashMap<u64, String>, ApiError>;
+    async fn get_icon_bytes(&self, url: &str) -> Result<Option<(Vec<u8>, &'static str)>, ApiError>;
 }
 
 #[derive(Debug, Clone)]
@@ -210,6 +222,170 @@ impl MemoryCache {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum CachedIcon {
+    Found {
+        bytes: Arc<[u8]>,
+        content_type: &'static str,
+    },
+    Missing,
+}
+
+#[derive(Debug)]
+struct IconEntry {
+    value: CachedIcon,
+    cached_at_epoch_secs: u64,
+    expires_at_epoch_secs: u64,
+    sequence: u64,
+}
+
+#[derive(Debug)]
+struct IconUrlMapEntry {
+    map: HashMap<u64, String>,
+    expires_at_epoch_secs: u64,
+}
+
+#[derive(Debug, Default)]
+struct IconCacheInner {
+    icons: HashMap<u64, IconEntry>,
+    url_map: Option<IconUrlMapEntry>,
+    next_sequence: u64,
+}
+
+/// Bounded, thread-safe in-memory TTL cache for brawler portraits.
+///
+/// The mutex is only held for short synchronous map operations and is never
+/// held across an `.await`.
+pub struct IconCache {
+    inner: Mutex<IconCacheInner>,
+    max_entries: usize,
+}
+
+impl Default for IconCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl IconCache {
+    pub fn new() -> Self {
+        Self::with_max_entries(ICON_CACHE_MAX_ENTRIES)
+    }
+
+    pub fn with_max_entries(max_entries: usize) -> Self {
+        Self {
+            inner: Mutex::new(IconCacheInner::default()),
+            max_entries,
+        }
+    }
+
+    pub fn max_entries(&self) -> usize {
+        self.max_entries
+    }
+
+    pub fn get(&self, id: u64, now_epoch_secs: u64) -> Option<CachedIcon> {
+        let mut inner = self.lock_inner();
+        let expired = inner
+            .icons
+            .get(&id)
+            .is_some_and(|entry| now_epoch_secs >= entry.expires_at_epoch_secs);
+        if expired {
+            inner.icons.remove(&id);
+            return None;
+        }
+        inner.icons.get(&id).map(|entry| entry.value.clone())
+    }
+
+    pub fn insert_found(
+        &self,
+        id: u64,
+        bytes: Arc<[u8]>,
+        content_type: &'static str,
+        now_epoch_secs: u64,
+    ) {
+        self.insert_icon(
+            id,
+            CachedIcon::Found {
+                bytes,
+                content_type,
+            },
+            ICON_HIT_TTL_SECS,
+            now_epoch_secs,
+        );
+    }
+
+    pub fn insert_missing(&self, id: u64, now_epoch_secs: u64) {
+        self.insert_icon(id, CachedIcon::Missing, ICON_MISS_TTL_SECS, now_epoch_secs);
+    }
+
+    fn insert_icon(&self, id: u64, value: CachedIcon, ttl_secs: u64, now_epoch_secs: u64) {
+        if self.max_entries == 0 {
+            return;
+        }
+
+        let mut inner = self.lock_inner();
+        inner
+            .icons
+            .retain(|_, entry| now_epoch_secs < entry.expires_at_epoch_secs);
+
+        if !inner.icons.contains_key(&id) {
+            while inner.icons.len() >= self.max_entries {
+                let oldest_key = inner
+                    .icons
+                    .iter()
+                    .min_by_key(|(_, entry)| (entry.cached_at_epoch_secs, entry.sequence))
+                    .map(|(entry_id, _)| *entry_id);
+                match oldest_key {
+                    Some(entry_id) => {
+                        inner.icons.remove(&entry_id);
+                    }
+                    None => break,
+                }
+            }
+        }
+
+        inner.next_sequence = inner.next_sequence.wrapping_add(1);
+        let sequence = inner.next_sequence;
+        inner.icons.insert(
+            id,
+            IconEntry {
+                value,
+                cached_at_epoch_secs: now_epoch_secs,
+                expires_at_epoch_secs: now_epoch_secs.saturating_add(ttl_secs),
+                sequence,
+            },
+        );
+    }
+
+    pub fn get_url_map(&self, now_epoch_secs: u64) -> Option<HashMap<u64, String>> {
+        let mut inner = self.lock_inner();
+        let expired = inner
+            .url_map
+            .as_ref()
+            .is_some_and(|entry| now_epoch_secs >= entry.expires_at_epoch_secs);
+        if expired {
+            inner.url_map = None;
+            return None;
+        }
+        inner.url_map.as_ref().map(|entry| entry.map.clone())
+    }
+
+    pub fn insert_url_map(&self, map: HashMap<u64, String>, now_epoch_secs: u64) {
+        let mut inner = self.lock_inner();
+        inner.url_map = Some(IconUrlMapEntry {
+            map,
+            expires_at_epoch_secs: now_epoch_secs.saturating_add(ICON_URL_MAP_TTL_SECS),
+        });
+    }
+
+    fn lock_inner(&self) -> MutexGuard<'_, IconCacheInner> {
+        match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bs_core::{AccountBrawler, BuffieState, PlayerProfile};
@@ -271,5 +447,47 @@ mod tests {
         assert_eq!(cached.cached_at_epoch_secs, 50);
         assert_eq!(cached.events, grouped);
         assert!(cache.get_events(70).is_none());
+    }
+
+    #[test]
+    fn icon_cache_respects_ttls_bounds_and_url_map() {
+        let cache = IconCache::with_max_entries(2);
+        assert_eq!(cache.max_entries(), 2);
+
+        let bytes: Arc<[u8]> = Arc::from(&b"\x89PNG\r\n\x1a\n"[..]);
+        cache.insert_found(1, Arc::clone(&bytes), "image/png", 100);
+        cache.insert_missing(2, 100);
+        match cache.get(1, 100) {
+            Some(CachedIcon::Found {
+                bytes: cached,
+                content_type,
+            }) => {
+                assert_eq!(&cached[..], &bytes[..]);
+                assert_eq!(content_type, "image/png");
+            }
+            other => panic!("expected found icon, got {other:?}"),
+        }
+        assert!(matches!(cache.get(2, 100), Some(CachedIcon::Missing)));
+        // Hit TTL (86400) expires at 86500; miss TTL (3600) expires earlier.
+        assert!(cache.get(2, 3_700).is_none());
+        assert!(matches!(
+            cache.get(1, 86_499),
+            Some(CachedIcon::Found { .. })
+        ));
+        assert!(cache.get(1, 86_500).is_none());
+
+        cache.insert_found(3, Arc::clone(&bytes), "image/png", 200);
+        cache.insert_found(4, Arc::clone(&bytes), "image/png", 201);
+        cache.insert_found(5, Arc::clone(&bytes), "image/png", 202);
+        assert!(cache.get(3, 203).is_none());
+        assert!(cache.get(4, 203).is_some());
+        assert!(cache.get(5, 203).is_some());
+
+        let mut urls = HashMap::new();
+        urls.insert(7, "https://cdn.brawlify.com/a.png".to_string());
+        assert!(cache.get_url_map(300).is_none());
+        cache.insert_url_map(urls.clone(), 300);
+        assert_eq!(cache.get_url_map(86_699), Some(urls));
+        assert!(cache.get_url_map(86_700).is_none());
     }
 }

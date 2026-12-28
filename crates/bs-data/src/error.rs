@@ -23,6 +23,15 @@ pub enum DataError {
     #[error("player not found: {tag}")]
     PlayerNotFound { tag: String },
 
+    #[error("icon not found")]
+    IconNotFound,
+
+    #[error("icon response exceeds maximum allowed size")]
+    IconTooLarge,
+
+    #[error("unsupported icon content type")]
+    UnsupportedIconContentType,
+
     #[error("rate limited by upstream (retry after: {retry_after_secs:?} seconds)")]
     RateLimited { retry_after_secs: Option<u64> },
 
