@@ -85,6 +85,45 @@ const BRAWLERS_JSON: &str = r#"{
   ]
 }"#;
 
+const PLAN_META_FIXTURE: &str = r##"# Minimal self-contained plan fixture with one unrated brawler.
+
+[[brawlers]]
+name = "Shelly"
+tier = "B"
+score = 0.66
+rated = true
+
+[[brawlers]]
+name = "Spike"
+tier = "S"
+score = 0.95
+rated = true
+
+[[brawlers]]
+name = "Kenji"
+tier = "S"
+score = 0.92
+rated = true
+
+[[brawlers]]
+name = "Piper"
+tier = "A"
+score = 0.84
+rated = true
+
+[[brawlers]]
+name = "Nita"
+tier = "D"
+score = 0.28
+rated = true
+
+[[brawlers]]
+name = "Brock"
+tier = "C"
+score = 0.50
+rated = false
+"##;
+
 const SYNC_ROSTER_META: &str = r##"# Minimal self-contained sync-roster fixture.
 
 [[brawlers]]
@@ -274,6 +313,7 @@ fn manifest_dir() -> &'static Path {
 #[test]
 fn plan_offline_json_exits_zero_and_emits_recommendations() {
     let fixture = TempFixture::new("plan-json");
+    let meta = TempMeta::new("plan-json-meta", PLAN_META_FIXTURE);
     let output = Command::new(env!("CARGO_BIN_EXE_bs"))
         .current_dir(manifest_dir())
         .args([
@@ -281,7 +321,7 @@ fn plan_offline_json_exits_zero_and_emits_recommendations() {
             "--player-json",
             fixture.path_str(),
             "--meta",
-            "../../content/meta.toml",
+            meta.path_str(),
             "--format",
             "json",
             "--coins",
@@ -324,6 +364,7 @@ fn plan_offline_json_exits_zero_and_emits_recommendations() {
 #[test]
 fn plan_rated_only_suppresses_unrated_rows_but_default_labels_them() {
     let fixture = TempFixture::new("plan-rated-only");
+    let meta = TempMeta::new("plan-rated-only-meta", PLAN_META_FIXTURE);
     let default_output = Command::new(env!("CARGO_BIN_EXE_bs"))
         .current_dir(manifest_dir())
         .args([
@@ -331,7 +372,7 @@ fn plan_rated_only_suppresses_unrated_rows_but_default_labels_them() {
             "--player-json",
             fixture.path_str(),
             "--meta",
-            "../../content/meta.toml",
+            meta.path_str(),
             "--format",
             "table",
         ])
@@ -354,7 +395,7 @@ fn plan_rated_only_suppresses_unrated_rows_but_default_labels_them() {
             "--player-json",
             fixture.path_str(),
             "--meta",
-            "../../content/meta.toml",
+            meta.path_str(),
             "--format",
             "table",
             "--rated-only",

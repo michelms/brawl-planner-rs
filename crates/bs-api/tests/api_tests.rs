@@ -13,7 +13,7 @@ use bs_api::{
     ApiError, AppState, CONTENT_SECURITY_POLICY, DISCLAIMER, GroupedEvent, IconDataSource,
     PlayerDataSource, build_router,
 };
-use bs_core::{AccountBrawler, BuffieState, PlayerProfile};
+use bs_core::{AccountBrawler, BrawlerMeta, BuffieState, MetaCatalog, MetaTier, PlayerProfile};
 use bs_data::{BrawlerMetadataDto, EventWindowDto, load_meta_catalog, map_status_error_with_body};
 use tower::ServiceExt;
 
@@ -198,6 +198,43 @@ fn test_state_with_icons(
     let data_source: Arc<dyn PlayerDataSource> = source;
     let icon_data_source: Arc<dyn IconDataSource> = icon_source;
     Arc::new(AppState::new(Arc::new(meta), None, data_source).with_icon_source(icon_data_source))
+}
+
+fn test_state_with_catalog(source: Arc<FakeSource>, meta: MetaCatalog) -> Arc<AppState> {
+    let data_source: Arc<dyn PlayerDataSource> = source;
+    Arc::new(AppState::new(Arc::new(meta), None, data_source))
+}
+
+fn plan_fixture_catalog() -> MetaCatalog {
+    MetaCatalog {
+        brawlers: vec![
+            BrawlerMeta {
+                name: "Shelly".to_string(),
+                tier: MetaTier::B,
+                score: 0.66,
+                rated: true,
+            },
+            BrawlerMeta {
+                name: "Spike".to_string(),
+                tier: MetaTier::S,
+                score: 0.95,
+                rated: true,
+            },
+            BrawlerMeta {
+                name: "Kenji".to_string(),
+                tier: MetaTier::S,
+                score: 0.92,
+                rated: true,
+            },
+            BrawlerMeta {
+                name: "Brock".to_string(),
+                tier: MetaTier::C,
+                score: 0.50,
+                rated: false,
+            },
+        ],
+        maps: Vec::new(),
+    }
 }
 
 fn request(method: Method, uri: &str) -> Request<Body> {
@@ -665,7 +702,11 @@ async fn plan_normalizes_tag_and_serves_second_call_from_cache() {
         duplicate_live_events(),
         false,
     ));
-    let router = build_router(test_state(fake.clone()), &[], false);
+    let router = build_router(
+        test_state_with_catalog(fake.clone(), plan_fixture_catalog()),
+        &[],
+        false,
+    );
 
     let first = router
         .clone()
