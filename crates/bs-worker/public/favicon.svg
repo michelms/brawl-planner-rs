@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Brawl Planner</title>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="14" fill="#0A101D" stroke="#1E2E4A" stroke-width="2.5"/>
+  <path d="M32 8C38 11.5 44.5 13.5 50 14V29C50 40.5 42.8 50.5 32 56C21.2 50.5 14 40.5 14 29V14C19.5 13.5 26 11.5 32 8Z" fill="#5B9BF8"/>
+  <path d="M32 17L35.8 26.7L46.3 27.4L38.2 34L40.8 44.1L32 38.5L23.2 44.1L25.8 34L17.7 27.4L28.2 26.7Z" fill="#F5B731"/>
+</svg>
