@@ -1,0 +1,36 @@
+workflows:
+  ios-unsigned-ipa:
+    name: iOS Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Analyze, test, and build unsigned iOS app
+        script: |
+          set -euo pipefail
+          cd mobile
+          flutter pub get
+          flutter analyze --fatal-infos
+          flutter test
+          if [ -f ios/Podfile ]; then
+            (cd ios && pod install)
+          fi
+          args=(build ios --release --no-codesign)
+          if [ -n "${BS_API_BASE_URL:-}" ]; then
+            args+=("--dart-define=BS_API_BASE_URL=$BS_API_BASE_URL")
+          fi
+          flutter "${args[@]}"
+      - name: Package unsigned IPA
+        script: |
+          set -euo pipefail
+          cd mobile
+          rm -rf build/ios/ipa-unsigned
+          mkdir -p build/ios/ipa-unsigned/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa-unsigned/Payload/
+          (cd build/ios/ipa-unsigned && zip -qry app-unsigned.ipa Payload)
+          ls -lh build/ios/ipa-unsigned/app-unsigned.ipa
+    artifacts:
+      - mobile/build/ios/ipa-unsigned/app-unsigned.ipa
