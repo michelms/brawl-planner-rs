@@ -1,9 +1,4 @@
 # Meta tiers source: KairosTime V54 (+ Ruby, Rey, Thunder Frogs S) (2026-11-15)
-# Illustrative starter meta snapshot for brawl-planner-rs.
-#
-# These are editable PLACEHOLDER scores for local development and testing.
-# They are NOT live December 2026 win-rate telemetry or official balance data.
-# Replace with your own analysis before making real upgrade decisions.
 #
 # Brawler names use canonical Title Case to match the bs-data API
 # normalization (the official API returns uppercase names such as "SHELLY").
