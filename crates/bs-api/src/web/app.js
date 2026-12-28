@@ -11,7 +11,7 @@ const STEP_LABELS = {
   Buffies: "Add Buffies",
 };
 
-const state = { tag: null, health: null };
+const state = { tag: null, health: null, metadata: {} };
 const failedIconIds = new Set();
 
 function byId(id) {
@@ -83,12 +83,28 @@ function createBrawlerIdentity(name, brawlerId, isRated) {
     avatar.textContent = initials;
     avatar.classList.add("brawler-avatar-fallback");
   }
+  const text = el("div", "brawler-text");
   const label = el("span", "brawler-name", name);
-  const parts = [avatar, label];
-  if (isRated === false) {
-    parts.push(badge("pill unrated", "Unrated"));
+  text.replaceChildren(label);
+  const metadata = state.metadata[String(brawlerId)];
+  if (metadata && typeof metadata === "object") {
+    const className = typeof metadata["class"] === "string" ? metadata["class"].trim() : "";
+    const rarity = typeof metadata.rarity === "string" ? metadata.rarity.trim() : "";
+    const subtitleParts = [];
+    if (className) {
+      subtitleParts.push(className);
+    }
+    if (rarity) {
+      subtitleParts.push(rarity);
+    }
+    if (subtitleParts.length) {
+      text.replaceChildren(
+        label,
+        el("span", "brawler-subtitle", subtitleParts.join(" · "))
+      );
+    }
   }
-  wrapper.replaceChildren(...parts);
+  wrapper.replaceChildren(avatar, text);
   return wrapper;
 }
 
@@ -174,19 +190,27 @@ function renderPlan(data) {
   }
   const nodes = [];
   const player = data.player || {};
-  const summary = `Player ${player.name || "Unknown"} (#${player.player_tag || ""}) · ${data.meta_brawler_count || 0} meta brawlers`;
+  const budget = data.budget || {};
+  const ratedCount = Number(data.rated_count || 0);
+  const unratedCount = Number(data.unrated_count || 0);
+  const recommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
+
+  let summary = `Player ${player.name || "Unknown"} (#${player.player_tag || ""}) · ${ratedCount} rated`;
+  if (unratedCount > 0) {
+    summary += ` · ${unratedCount} unrated`;
+  }
+  const totalSteps = Number(data.total_steps || 0);
+  if (totalSteps > recommendations.length) {
+    summary += ` · showing ${recommendations.length} of ${totalSteps}`;
+  }
   nodes.push(el("p", "result-meta", summary));
 
-  const budget = data.budget || {};
   const countBanner = byId("plan-count-banner");
   if (countBanner) {
-    const ratedCount = Number(data.rated_count || 0);
-    const unratedCount = Number(data.unrated_count || 0);
     const modeLabel = budget.include_unrated === false ? "Rated Only" : "Show All";
     countBanner.textContent = `${ratedCount} rated · ${unratedCount} unrated · ${modeLabel}`;
   }
 
-  const recommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
   if (!recommendations.length) {
     nodes.push(el("p", "empty-state", "No upgrade recommendations returned for this account."));
     container.replaceChildren(...nodes);
@@ -462,6 +486,17 @@ async function copyShareLink() {
   }
 }
 
+async function loadBrawlerMetadata() {
+  try {
+    const data = await fetchJson("/api/v1/brawlers/metadata");
+    if (data && data.brawlers && typeof data.brawlers === "object" && !Array.isArray(data.brawlers)) {
+      state.metadata = data.brawlers;
+    }
+  } catch (_) {
+    state.metadata = {};
+  }
+}
+
 async function loadHealth() {
   try {
     const data = await fetchJson("/api/v1/health");
@@ -483,6 +518,8 @@ async function loadHealth() {
 }
 
 function init() {
+  loadBrawlerMetadata();
+
   const form = byId("lookup-form");
   if (form) {
     form.addEventListener("submit", (event) => {

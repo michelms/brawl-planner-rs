@@ -4,7 +4,7 @@ pub mod cache;
 pub mod error;
 pub mod routes;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bs_core::{MetaCatalog, PlayerProfile};
-use bs_data::{BrawlApiClient, BrawlClient, DataError};
+use bs_data::{BrawlApiClient, BrawlClient, BrawlerMetadataDto, DataError};
 use tokio::sync::Semaphore;
 use tower_governor::GovernorError;
 use tower_governor::GovernorLayer;
@@ -27,8 +27,8 @@ use tower_http::set_header::SetResponseHeaderLayer;
 pub use crate::cache::{
     CachedEvents, CachedIcon, DEFAULT_EVENTS_TTL_SECS, DEFAULT_MAX_ENTRIES,
     DEFAULT_PLAYER_TTL_SECS, GroupedEvent, ICON_CACHE_MAX_ENTRIES, ICON_HIT_TTL_SECS,
-    ICON_MISS_TTL_SECS, ICON_URL_MAP_TTL_SECS, IconCache, IconDataSource, MemoryCache,
-    PlayerDataSource, now_epoch_secs,
+    ICON_MISS_TTL_SECS, ICON_URL_MAP_TTL_SECS, IconCache, IconDataSource, METADATA_TTL_SECS,
+    MemoryCache, PlayerDataSource, now_epoch_secs,
 };
 pub use crate::error::{ApiError, ErrorBody};
 
@@ -63,6 +63,10 @@ impl IconDataSource for OfflineIconDataSource {
         _url: &str,
     ) -> Result<Option<(Vec<u8>, &'static str)>, ApiError> {
         Ok(None)
+    }
+
+    async fn get_brawler_metadata(&self) -> Result<BTreeMap<u64, BrawlerMetadataDto>, ApiError> {
+        Ok(BTreeMap::new())
     }
 }
 
@@ -170,6 +174,19 @@ impl IconDataSource for BrawlIconDataSource {
             Err(_) => Err(ApiError::UpstreamUnavailable),
         }
     }
+
+    async fn get_brawler_metadata(&self) -> Result<BTreeMap<u64, BrawlerMetadataDto>, ApiError> {
+        self.client
+            .fetch_brawler_metadata(false)
+            .await
+            .map_err(|error| match error {
+                DataError::Io { .. }
+                | DataError::Json { .. }
+                | DataError::CacheCorruption(_)
+                | DataError::InvalidConfig(_) => ApiError::Internal,
+                _ => ApiError::UpstreamUnavailable,
+            })
+    }
 }
 
 fn governor_error_response(error: GovernorError) -> Response {
@@ -274,6 +291,7 @@ pub fn build_router(
         .route("/favicon.svg", get(routes::favicon_svg))
         .route("/favicon.ico", get(routes::favicon_ico))
         .route("/api/v1/health", get(routes::health))
+        .route("/api/v1/brawlers/metadata", get(routes::brawler_metadata))
         .route("/api/v1/brawlers/{id}/icon", get(routes::brawler_icon))
         .with_state(state);
 

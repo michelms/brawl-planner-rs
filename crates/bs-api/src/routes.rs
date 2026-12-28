@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use axum::Json;
@@ -11,7 +11,7 @@ use bs_core::{
     MapRecommendation, MetaCatalog, PlayerProfile, UpgradeConfig, UpgradeRecommendation,
     normalize_player_tag, rank_upgrades, recommend_by_map_mode,
 };
-use bs_data::EventWindowDto;
+use bs_data::{BrawlerMetadataDto, EventWindowDto};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
@@ -59,6 +59,39 @@ pub async fn favicon_svg() -> impl IntoResponse {
 
 pub async fn favicon_ico() -> StatusCode {
     StatusCode::NO_CONTENT
+}
+
+#[derive(Debug, Serialize)]
+pub struct BrawlerMetadataResponse {
+    pub brawlers: BTreeMap<u64, BrawlerMetadataDto>,
+    pub count: usize,
+    pub source: &'static str,
+}
+
+pub async fn brawler_metadata(State(state): State<Arc<AppState>>) -> Result<Response, ApiError> {
+    let now = now_epoch_secs();
+    let metadata = match state.icon_cache.get_metadata(now) {
+        Some(map) => map,
+        None => {
+            let map = state.icon_source.get_brawler_metadata().await?;
+            state
+                .icon_cache
+                .insert_metadata(map.clone(), now_epoch_secs());
+            map
+        }
+    };
+    let count = metadata.len();
+    let mut response = Json(BrawlerMetadataResponse {
+        brawlers: metadata,
+        count,
+        source: "brawlapi",
+    })
+    .into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(ICON_CACHE_CONTROL),
+    );
+    Ok(response)
 }
 
 pub async fn brawler_icon(

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -209,6 +209,37 @@ struct BrawlApiBrawlersPayload {
     list: Vec<BrawlApiBrawlerDto>,
 }
 
+/// Minimal BrawlAPI `/v1/brawlers` class descriptor.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct BrawlApiClassDto {
+    #[serde(default)]
+    pub id: Option<u64>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Minimal BrawlAPI `/v1/brawlers` rarity descriptor.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct BrawlApiRarityDto {
+    #[serde(default)]
+    pub id: Option<u64>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// Normalized brawler metadata forwarded by the API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrawlerMetadataDto {
+    pub id: u64,
+    pub name: String,
+    #[serde(rename = "class")]
+    pub brawler_class: Option<String>,
+    pub rarity: Option<String>,
+    pub rarity_color: Option<String>,
+}
+
 /// Minimal BrawlAPI `/v1/brawlers` wire entry with portrait URL fields.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -221,16 +252,15 @@ pub struct BrawlApiBrawlerDto {
     pub image_url2: Option<String>,
     #[serde(default)]
     pub image_url3: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub class: Option<BrawlApiClassDto>,
+    #[serde(default, skip_serializing)]
+    pub rarity: Option<BrawlApiRarityDto>,
 }
 
-/// Parse a BrawlAPI `/v1/brawlers` response into brawler wire DTOs.
-pub fn parse_brawlapi_brawlers_json(bytes: &[u8]) -> Result<Vec<BrawlApiBrawlerDto>, DataError> {
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|source| DataError::Json {
-            context: "parse brawlapi brawlers response".to_string(),
-            source,
-        })?;
-
+fn parse_brawlapi_brawlers_value(
+    value: serde_json::Value,
+) -> Result<Vec<BrawlApiBrawlerDto>, DataError> {
     let brawlers: Vec<BrawlApiBrawlerDto> = if value.is_array() {
         serde_json::from_value(value).map_err(|source| DataError::Json {
             context: "parse brawlapi brawlers array".to_string(),
@@ -246,6 +276,70 @@ pub fn parse_brawlapi_brawlers_json(bytes: &[u8]) -> Result<Vec<BrawlApiBrawlerD
     };
 
     Ok(brawlers)
+}
+
+/// Parse a BrawlAPI `/v1/brawlers` response into brawler wire DTOs.
+pub fn parse_brawlapi_brawlers_json(bytes: &[u8]) -> Result<Vec<BrawlApiBrawlerDto>, DataError> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|source| DataError::Json {
+            context: "parse brawlapi brawlers response".to_string(),
+            source,
+        })?;
+    parse_brawlapi_brawlers_value(value)
+}
+
+fn trimmed_non_empty(value: Option<&str>) -> Option<String> {
+    let trimmed = value?.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn valid_rarity_color(value: Option<&str>) -> Option<String> {
+    let trimmed = value?.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() == 7
+        && bytes[0] == b'#'
+        && bytes[1..].iter().all(|byte| byte.is_ascii_hexdigit())
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// Normalize class/rarity metadata from parsed BrawlAPI brawler entries.
+pub fn extract_brawler_metadata_map(
+    list: &[BrawlApiBrawlerDto],
+) -> BTreeMap<u64, BrawlerMetadataDto> {
+    let mut metadata = BTreeMap::new();
+    for brawler in list {
+        let brawler_class = brawler
+            .class
+            .as_ref()
+            .and_then(|class| trimmed_non_empty(class.name.as_deref()));
+        let rarity = brawler
+            .rarity
+            .as_ref()
+            .and_then(|rarity| trimmed_non_empty(rarity.name.as_deref()));
+        let rarity_color = brawler
+            .rarity
+            .as_ref()
+            .and_then(|rarity| valid_rarity_color(rarity.color.as_deref()));
+        metadata.insert(
+            brawler.id,
+            BrawlerMetadataDto {
+                id: brawler.id,
+                name: brawler.name.trim().to_string(),
+                brawler_class,
+                rarity,
+                rarity_color,
+            },
+        );
+    }
+    metadata
 }
 
 /// Prefer borderless `imageUrl2`, falling back to bordered `imageUrl`.
@@ -482,6 +576,16 @@ impl BrawlApiClient {
             })?;
         self.cache.write_now(BRAWLERS_CACHE_KEY, &payload)?;
         Ok(payload)
+    }
+
+    /// Fetch normalized class/rarity metadata, reusing the cached `/v1/brawlers` payload.
+    pub async fn fetch_brawler_metadata(
+        &self,
+        force_refresh: bool,
+    ) -> Result<BTreeMap<u64, BrawlerMetadataDto>, DataError> {
+        let value = self.fetch_brawlers(force_refresh).await?;
+        let brawlers = parse_brawlapi_brawlers_value(value)?;
+        Ok(extract_brawler_metadata_map(&brawlers))
     }
 
     /// Fetch and cache the validated `brawler_id -> icon_url` map from BrawlAPI.
@@ -765,6 +869,96 @@ mod tests {
                 "expected redirect rejection for {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn extracts_brawler_metadata_with_trimming_and_color_validation() {
+        let payload = br##"{
+            "list": [
+                {
+                    "id": 16000110,
+                    "name": "Vince",
+                    "class": {"id": 1, "name": "Damage Dealer"},
+                    "rarity": {"id": 5, "name": "Mythic", "color": "#fe5e72"},
+                    "imageUrl": "https://cdn.brawlify.com/brawlers/borders/16000110.png",
+                    "imageUrl2": "https://cdn.brawlify.com/brawlers/borderless/16000110.png",
+                    "imageUrl3": "https://cdn.brawlify.com/brawlers/emoji/16000110.png"
+                },
+                {
+                    "id": 16000111,
+                    "name": "  Trimmed  ",
+                    "class": {"id": 2, "name": "  Support  "},
+                    "rarity": {"id": 2, "name": "  Rare  ", "color": " #AABBCC "}
+                },
+                {
+                    "id": 16000112,
+                    "name": "BadColor",
+                    "class": {"id": 3, "name": "   "},
+                    "rarity": {"id": 3, "name": "Epic", "color": "#12345"}
+                },
+                {
+                    "id": 16000113,
+                    "name": "Nulls",
+                    "class": null,
+                    "rarity": null
+                },
+                {
+                    "id": 16000114,
+                    "name": "InvalidHex",
+                    "rarity": {"id": 4, "name": "Legendary", "color": "#GGGGGG"}
+                },
+                {
+                    "id": 16000115,
+                    "name": "EmptyFields",
+                    "class": {"id": 4, "name": null},
+                    "rarity": {"id": 4, "name": "  ", "color": null}
+                }
+            ]
+        }"##;
+
+        let brawlers = parse_brawlapi_brawlers_json(payload).expect("parse brawlers");
+        assert_eq!(
+            select_brawler_icon_url(&brawlers[0]),
+            Some("https://cdn.brawlify.com/brawlers/borderless/16000110.png")
+        );
+
+        let metadata = extract_brawler_metadata_map(&brawlers);
+        assert_eq!(metadata.len(), 6);
+
+        let vince = metadata.get(&16000110).expect("Vince metadata");
+        assert_eq!(vince.name, "Vince");
+        assert_eq!(vince.brawler_class.as_deref(), Some("Damage Dealer"));
+        assert_eq!(vince.rarity.as_deref(), Some("Mythic"));
+        assert_eq!(vince.rarity_color.as_deref(), Some("#fe5e72"));
+        let serialized = serde_json::to_value(vince).expect("serialize metadata");
+        assert_eq!(serialized["class"], "Damage Dealer");
+        assert_eq!(serialized["rarity"], "Mythic");
+        assert_eq!(serialized["rarity_color"], "#fe5e72");
+
+        let trimmed = metadata.get(&16000111).expect("Trimmed metadata");
+        assert_eq!(trimmed.name, "Trimmed");
+        assert_eq!(trimmed.brawler_class.as_deref(), Some("Support"));
+        assert_eq!(trimmed.rarity.as_deref(), Some("Rare"));
+        assert_eq!(trimmed.rarity_color.as_deref(), Some("#AABBCC"));
+
+        let bad_color = metadata.get(&16000112).expect("BadColor metadata");
+        assert_eq!(bad_color.brawler_class, None);
+        assert_eq!(bad_color.rarity.as_deref(), Some("Epic"));
+        assert_eq!(bad_color.rarity_color, None);
+
+        let nulls = metadata.get(&16000113).expect("Nulls metadata");
+        assert_eq!(nulls.brawler_class, None);
+        assert_eq!(nulls.rarity, None);
+        assert_eq!(nulls.rarity_color, None);
+
+        let invalid_hex = metadata.get(&16000114).expect("InvalidHex metadata");
+        assert_eq!(invalid_hex.rarity.as_deref(), Some("Legendary"));
+        assert_eq!(invalid_hex.rarity_color, None);
+
+        let empty = metadata.get(&16000115).expect("EmptyFields metadata");
+        assert_eq!(empty.brawler_class, None);
+        assert_eq!(empty.rarity, None);
+        assert_eq!(empty.rarity_color, None);
     }
 
     #[test]
