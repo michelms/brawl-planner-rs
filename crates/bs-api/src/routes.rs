@@ -4,7 +4,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use bs_core::{
     MapRecommendation, MetaCatalog, PlayerProfile, UpgradeConfig, UpgradeRecommendation,
@@ -21,6 +21,8 @@ use crate::error::ApiError;
 const HTML_MIME: &str = "text/html; charset=utf-8";
 const CSS_MIME: &str = "text/css; charset=utf-8";
 const JS_MIME: &str = "application/javascript; charset=utf-8";
+const SVG_MIME: &str = "image/svg+xml; charset=utf-8";
+const FAVICON_CACHE_CONTROL: &str = "public, max-age=86400";
 
 pub async fn index() -> impl IntoResponse {
     (
@@ -41,6 +43,20 @@ pub async fn app_js() -> impl IntoResponse {
         [(header::CONTENT_TYPE, JS_MIME)],
         include_str!("web/app.js"),
     )
+}
+
+pub async fn favicon_svg() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, SVG_MIME),
+            (header::CACHE_CONTROL, FAVICON_CACHE_CONTROL),
+        ],
+        include_str!("web/favicon.svg"),
+    )
+}
+
+pub async fn favicon_ico() -> StatusCode {
+    StatusCode::NO_CONTENT
 }
 
 #[derive(Debug, Serialize)]

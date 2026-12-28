@@ -241,6 +241,98 @@ async fn static_routes_return_mime_security_headers_and_safe_dom() {
 }
 
 #[tokio::test]
+async fn favicon_svg_and_ico_are_served_with_expected_headers() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake), &[], false);
+
+    let svg_response = router
+        .clone()
+        .oneshot(request(Method::GET, "/favicon.svg"))
+        .await
+        .expect("favicon.svg response");
+    assert_eq!(svg_response.status(), StatusCode::OK);
+    assert_eq!(
+        svg_response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("image/svg+xml; charset=utf-8")
+    );
+    assert_eq!(
+        svg_response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok()),
+        Some("public, max-age=86400")
+    );
+    assert_eq!(
+        svg_response
+            .headers()
+            .get("content-security-policy")
+            .and_then(|value| value.to_str().ok()),
+        Some(CONTENT_SECURITY_POLICY)
+    );
+    let svg_body = body_bytes(svg_response).await;
+    let svg = String::from_utf8_lossy(&svg_body);
+    assert!(svg.contains("<svg"));
+    assert!(!svg.contains("<script"));
+    assert!(!svg.contains("data:image"));
+
+    let ico_response = router
+        .oneshot(request(Method::GET, "/favicon.ico"))
+        .await
+        .expect("favicon.ico response");
+    assert_eq!(ico_response.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn index_and_stylesheet_expose_favicon_and_aligned_panel_rules() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake), &[], false);
+
+    let index_response = router
+        .clone()
+        .oneshot(request(Method::GET, "/"))
+        .await
+        .expect("index response");
+    assert_eq!(index_response.status(), StatusCode::OK);
+    let index_body = body_bytes(index_response).await;
+    let index = String::from_utf8_lossy(&index_body);
+    assert!(index.contains(r#"href="/favicon.svg""#));
+    assert!(index.contains(r#"name="theme-color""#));
+    assert!(!index.contains("data:image/"));
+
+    let css_response = router
+        .oneshot(request(Method::GET, "/styles.css"))
+        .await
+        .expect("styles response");
+    assert_eq!(css_response.status(), StatusCode::OK);
+    let css_body = body_bytes(css_response).await;
+    let css = String::from_utf8_lossy(&css_body);
+    assert!(css.contains("align-items: start;"));
+    assert!(css.contains("height: 44px;"));
+    assert!(css.contains("box-sizing: border-box;"));
+    assert!(css.contains("min-height: 18px;"));
+    assert!(css.contains("min-height: 20px;"));
+    assert!(css.contains("align-items: baseline;"));
+    assert!(css.contains("margin-bottom: 6px;"));
+    assert!(css.contains("outline: 2px solid #5B9BF8;"));
+    assert!(css.contains("outline-offset: 2px;"));
+    assert!(css.contains("@media (min-width: 720px)"));
+    assert!(css.contains("justify-content: space-between;"));
+    assert!(css.contains("gap: 16px;"));
+    assert!(css.contains(".brawler-avatar"));
+}
+
+#[tokio::test]
 async fn health_returns_disclaimer_and_catalog_counts() {
     let fake = Arc::new(FakeSource::new(
         sample_profile(),

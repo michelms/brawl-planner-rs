@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0A101D">
   <title>Brawl Planner</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -22,40 +24,44 @@
         <h2 id="lookup-heading" class="section-title">Analyze an account</h2>
         <form id="lookup-form" class="lookup-form" novalidate>
           <div class="field field-wide">
-            <label for="tag-input">Player Tag</label>
+            <label class="field-label" for="tag-input">Player Tag</label>
             <input id="tag-input" name="tag" type="text" inputmode="text" autocomplete="off"
                    spellcheck="false" placeholder="#GG2UYR2" aria-describedby="tag-help">
             <span id="tag-help" class="field-hint">With or without #. Tag alphabet is auto-capitalized.</span>
           </div>
           <div class="field">
-            <label for="coins-input">Coins <span class="optional">optional</span></label>
+            <label class="field-label" for="coins-input">Coins <span class="optional">optional</span></label>
             <input id="coins-input" name="coins" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 5000">
           </div>
           <div class="field">
-            <label for="pp-input">Power Points <span class="optional">optional</span></label>
+            <label class="field-label" for="pp-input">Power Points <span class="optional">optional</span></label>
             <input id="pp-input" name="pp" type="number" min="0" step="1" inputmode="numeric" placeholder="e.g. 3000">
           </div>
           <div class="field">
-            <label for="pp-weight">PP Weight</label>
+            <label class="field-label" for="pp-weight">PP Weight</label>
             <input id="pp-weight" name="pp_weight" type="number" min="0" step="0.1" value="2.0" inputmode="decimal">
           </div>
-          <div class="field toggle-field">
-            <label for="include-buffies">Include Buffies</label>
-            <label class="switch">
-              <input id="include-buffies" name="include_buffies" type="checkbox" checked>
-              <span class="switch-track" aria-hidden="true"></span>
-            </label>
-          </div>
-          <div class="field toggle-field">
-            <label for="include-unrated">Include Unrated</label>
-            <label class="switch">
-              <input id="include-unrated" name="include_unrated" type="checkbox" checked>
-              <span class="switch-track" aria-hidden="true"></span>
-            </label>
-          </div>
-          <div class="form-actions">
-            <button id="analyze-button" class="button primary" type="submit">Analyze Account</button>
-            <button id="share-button" class="button secondary" type="button">Copy Share Link</button>
+          <div class="lookup-actions">
+            <div class="lookup-toggles">
+              <div class="action-toggle">
+                <label for="include-buffies">Include Buffies</label>
+                <label class="switch">
+                  <input id="include-buffies" name="include_buffies" type="checkbox" checked>
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="action-toggle">
+                <label for="include-unrated">Include Unrated</label>
+                <label class="switch">
+                  <input id="include-unrated" name="include_unrated" type="checkbox" checked>
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button id="analyze-button" class="button primary" type="submit">Analyze Account</button>
+              <button id="share-button" class="button secondary" type="button">Copy Share Link</button>
+            </div>
           </div>
         </form>
         <p id="status-message" class="status-message" role="status" aria-live="polite"></p>

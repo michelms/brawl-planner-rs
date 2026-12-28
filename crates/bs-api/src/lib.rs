@@ -171,6 +171,8 @@ pub fn build_router(
         .route("/", get(routes::index))
         .route("/styles.css", get(routes::styles))
         .route("/app.js", get(routes::app_js))
+        .route("/favicon.svg", get(routes::favicon_svg))
+        .route("/favicon.ico", get(routes::favicon_ico))
         .route("/api/v1/health", get(routes::health))
         .route("/api/v1/events/active", get(routes::active_events))
         .route("/api/v1/players/{tag}/plan", get(routes::player_plan))
