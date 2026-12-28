@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use bs_core::{MetaTier, validate_meta_catalog};
+use bs_data::load_meta_catalog;
+
 static FIXTURE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const FIXTURE_JSON: &str = r##"{
@@ -81,6 +84,107 @@ const BRAWLERS_JSON: &str = r#"{
     {"id": 21, "name": "MANDY"}
   ]
 }"#;
+
+const APPLY_TIERS_META: &str = r##"# Custom apply-tiers test meta.
+
+[[brawlers]]
+name = "Spike"
+tier = "B"
+score = 0.60
+rated = false
+
+[[brawlers]]
+name = "8-Bit"
+tier = "D"
+score = 0.20
+rated = false
+
+[[brawlers]]
+name = "Mr. P"
+tier = "D"
+score = 0.20
+rated = false
+
+[[brawlers]]
+name = "R-T"
+tier = "D"
+score = 0.20
+rated = false
+
+[[brawlers]]
+name = "El Primo"
+tier = "D"
+score = 0.20
+rated = false
+
+[[brawlers]]
+name = "Jae-Yong"
+tier = "D"
+score = 0.20
+rated = false
+
+[[brawlers]]
+name = "Larry & Lawrie"
+tier = "C"
+score = 0.40
+rated = false
+
+[[brawlers]]
+name = "Colt"
+tier = "B"
+score = 0.60
+rated = true
+
+[[brawlers]]
+name = "Kenji"
+tier = "S"
+score = 1.00
+rated = true
+
+[[brawlers]]
+name = "Brock"
+tier = "C"
+score = 0.40
+rated = false
+
+# --- Maps ---
+[[maps]]
+map_name = "Hard Rock Mine"
+mode = "gemGrab"
+picks = [
+  { brawler_name = "Spike", score = 0.90 },
+  { brawler_name = "Colt", score = 0.72 },
+]
+
+[[maps]]
+map_name = "Center Stage"
+mode = "brawlBall"
+picks = [
+  { brawler_name = "Kenji", score = 0.91 },
+  { brawler_name = "Larry & Lawrie", score = 0.55 },
+]
+"##;
+
+const APPLY_TIERS_INPUT: &str = r##"# Inline and multi-line tier list comments are ignored.
+S+: Spike, 8-Bit
+S Tier:
+  Mr. P
+  R-T, Jae-Yong
+S: Kenji
+
+# folded labels
+A-: El Primo
+F: Larry & Lawrie, Colt
+C: MissingNo, Mandy
+"##;
+
+fn catalog_brawler<'a>(catalog: &'a bs_core::MetaCatalog, name: &str) -> &'a bs_core::BrawlerMeta {
+    catalog
+        .brawlers
+        .iter()
+        .find(|brawler| brawler.name == name)
+        .unwrap_or_else(|| panic!("missing brawler {name}"))
+}
 
 struct TempFixture {
     path: PathBuf,
@@ -364,6 +468,247 @@ fn sync_roster_reports_missing_and_appends_only_missing_unrated_entries() {
                 .starts_with(&format!(".{file_name}.tmp-"))
         });
     assert!(!leftover_temp, "temporary meta file left behind");
+}
+
+#[test]
+fn apply_tiers_dry_run_parses_formats_folds_labels_and_leaves_meta_unchanged() {
+    let meta = TempMeta::new("apply-tiers-dry", APPLY_TIERS_META);
+    let input = TempFixture::with_contents("apply-tiers-dry-input", APPLY_TIERS_INPUT);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "apply-tiers",
+            "--meta",
+            meta.path_str(),
+            "--input",
+            input.path_str(),
+            "--source",
+            "SpenLC S57",
+            "--date",
+            "2026-12-27",
+        ])
+        .output()
+        .expect("run bs apply-tiers dry-run");
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+    assert!(
+        stdout.contains("tier_score_map: S -> 1.00, A -> 0.80, B -> 0.60, C -> 0.40, D -> 0.20")
+    );
+    assert!(stdout.contains("remapped_labels:"));
+    assert!(stdout.contains("S+ -> S"));
+    assert!(stdout.contains("A- -> A"));
+    assert!(stdout.contains("F -> D"));
+    assert!(stdout.contains("updated_count: 8"));
+    assert!(stdout.contains("already_matching_count: 1"));
+    assert!(stdout.contains("still_unrated_in_meta: Brock"));
+    assert!(stdout.contains("unrecognized_in_input: Mandy, Missingno"));
+    assert_eq!(
+        fs::read_to_string(meta.path()).expect("read dry-run meta"),
+        APPLY_TIERS_META
+    );
+}
+
+#[test]
+fn apply_tiers_write_updates_ratings_preserves_maps_and_validates() {
+    let meta = TempMeta::new("apply-tiers-write", APPLY_TIERS_META);
+    let input = TempFixture::with_contents("apply-tiers-write-input", APPLY_TIERS_INPUT);
+    let maps_start = APPLY_TIERS_META
+        .find("# --- Maps ---")
+        .expect("maps marker");
+    let maps_section = &APPLY_TIERS_META[maps_start..];
+
+    let output = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "apply-tiers",
+            "--meta",
+            meta.path_str(),
+            "--input",
+            input.path_str(),
+            "--source",
+            "SpenLC S57",
+            "--date",
+            "2026-12-27",
+            "--write",
+        ])
+        .output()
+        .expect("run bs apply-tiers write");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+    assert!(stdout.contains("updated_count: 8"));
+    assert!(stdout.contains("already_matching_count: 1"));
+
+    let updated = fs::read_to_string(meta.path()).expect("read updated meta");
+    assert!(updated.starts_with("# Meta tiers source: SpenLC S57 (2026-12-27)\n"));
+    assert_eq!(
+        updated
+            .lines()
+            .filter(|line| line.starts_with("# Meta tiers source:"))
+            .count(),
+        1
+    );
+    assert!(updated.ends_with(maps_section));
+    assert!(updated.contains("name = \"Spike\"\ntier = \"S\"\nscore = 1.00\nrated = true"));
+
+    let catalog = load_meta_catalog(meta.path()).expect("load updated meta");
+    validate_meta_catalog(&catalog).expect("validate updated meta");
+
+    for name in ["Spike", "8-Bit", "Mr. P", "R-T", "Jae-Yong", "Kenji"] {
+        let brawler = catalog_brawler(&catalog, name);
+        assert_eq!(brawler.tier, MetaTier::S, "brawler: {name}");
+        assert!((brawler.score - 1.0).abs() < 1e-9, "brawler: {name}");
+        assert!(brawler.rated, "brawler: {name}");
+    }
+    let el_primo = catalog_brawler(&catalog, "El Primo");
+    assert_eq!(el_primo.tier, MetaTier::A);
+    assert!((el_primo.score - 0.8).abs() < 1e-9);
+    assert!(el_primo.rated);
+
+    for name in ["Larry & Lawrie", "Colt"] {
+        let brawler = catalog_brawler(&catalog, name);
+        assert_eq!(brawler.tier, MetaTier::D, "brawler: {name}");
+        assert!((brawler.score - 0.2).abs() < 1e-9, "brawler: {name}");
+        assert!(brawler.rated, "brawler: {name}");
+    }
+    let brock = catalog_brawler(&catalog, "Brock");
+    assert_eq!(brock.tier, MetaTier::C);
+    assert!((brock.score - 0.4).abs() < 1e-9);
+    assert!(!brock.rated);
+
+    let second = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "apply-tiers",
+            "--meta",
+            meta.path_str(),
+            "--input",
+            input.path_str(),
+            "--source",
+            "Updated Source",
+            "--date",
+            "2026-12-28",
+            "--write",
+        ])
+        .output()
+        .expect("run bs apply-tiers second write");
+    assert!(
+        second.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let second_stdout = String::from_utf8(second.stdout).expect("utf-8 second stdout");
+    assert!(second_stdout.contains("updated_count: 0"));
+    assert!(second_stdout.contains("already_matching_count: 9"));
+
+    let updated_again = fs::read_to_string(meta.path()).expect("read meta after second write");
+    assert!(updated_again.starts_with("# Meta tiers source: Updated Source (2026-12-28)\n"));
+    assert_eq!(
+        updated_again
+            .lines()
+            .filter(|line| line.starts_with("# Meta tiers source:"))
+            .count(),
+        1
+    );
+    assert!(!updated_again.contains("SpenLC S57"));
+    assert!(updated_again.ends_with(maps_section));
+    let catalog_again = load_meta_catalog(meta.path()).expect("load meta after second write");
+    validate_meta_catalog(&catalog_again).expect("validate meta after second write");
+
+    let parent = meta.path().parent().expect("temp dir");
+    let file_name = meta
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("file name");
+    let leftover_temp = fs::read_dir(parent)
+        .expect("read temp dir")
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&format!(".{file_name}.tmp-"))
+        });
+    assert!(!leftover_temp, "temporary meta file left behind");
+}
+
+#[test]
+fn apply_tiers_rejects_duplicate_and_malformed_date() {
+    let meta = TempMeta::new("apply-tiers-errors", APPLY_TIERS_META);
+
+    let duplicate_input = TempFixture::with_contents("apply-tiers-dup", "S: Spike\nA: spike\n");
+    let duplicate = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "apply-tiers",
+            "--meta",
+            meta.path_str(),
+            "--input",
+            duplicate_input.path_str(),
+            "--source",
+            "Test Source",
+            "--date",
+            "2026-12-27",
+        ])
+        .output()
+        .expect("run duplicate apply-tiers");
+    assert!(!duplicate.status.success());
+    let duplicate_stderr = String::from_utf8_lossy(&duplicate.stderr);
+    assert!(duplicate_stderr.to_lowercase().contains("duplicate"));
+    assert!(duplicate_stderr.contains("Spike"));
+    assert!(!duplicate_stderr.contains("panicked at"));
+    assert_eq!(
+        fs::read_to_string(meta.path()).expect("read meta after duplicate"),
+        APPLY_TIERS_META
+    );
+
+    let valid_input = TempFixture::with_contents("apply-tiers-date-input", "S: Spike\n");
+    for bad_date in [
+        "2026-13-01",
+        "2026-12-32",
+        "2026-1-01",
+        "2026/12/27",
+        "not-a-date",
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_bs"))
+            .current_dir(manifest_dir())
+            .args([
+                "apply-tiers",
+                "--meta",
+                meta.path_str(),
+                "--input",
+                valid_input.path_str(),
+                "--source",
+                "Test Source",
+                "--date",
+                bad_date,
+                "--write",
+            ])
+            .output()
+            .expect("run bad date apply-tiers");
+        assert!(!output.status.success(), "bad date should fail: {bad_date}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("--date"), "stderr for {bad_date}: {stderr}");
+        assert!(
+            stderr.contains("YYYY-MM-DD"),
+            "stderr for {bad_date}: {stderr}"
+        );
+        assert!(!stderr.contains("panicked at"));
+        assert_eq!(
+            fs::read_to_string(meta.path()).expect("read meta after bad date"),
+            APPLY_TIERS_META
+        );
+    }
 }
 
 #[test]
