@@ -110,3 +110,795 @@ picks = [
   { brawler_name = "Spike", score = 0.79 },
   { brawler_name = "Edgar", score = 0.67 },
 ]
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "8-Bit"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Alli"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Amber"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Angelo"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Ash"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Barley"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Bea"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Belle"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Berry"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Bibi"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Bo"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Bolt"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Bonnie"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Brock"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Buster"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Buzz"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Carl"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Charlie"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Chester"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Chuck"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Clancy"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Colette"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Cordelius"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Cosmo"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Damian"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Darryl"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Doug"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Draco"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Dynamike"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "El Primo"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Emz"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Eve"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Fang"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Finx"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Frank"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Gale"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Gene"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Gigi"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Glowy"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Gray"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Griff"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Grom"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Gus"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Hank"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Jacky"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Jae-Yong"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Janet"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Jessie"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Juju"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Kaze"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Kit"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Larry & Lawrie"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Leon"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Lily"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Lola"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Lou"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Lumi"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Maisie"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Mandy"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Max"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Meeple"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Meg"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Mina"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Moe"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Mortis"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Mr. P"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Najia"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Nani"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Nori"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Ollie"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Otis"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Pam"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Pearl"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Penny"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Pierce"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Poco"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "R-T"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Rey"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Rico"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Rosa"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Ruby"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Ruffs"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Sam"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Sandy"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Shade"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Sirius"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Sprout"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Squeak"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Starr Nova"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Stu"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Surge"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Tara"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Thunder Frogs"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Tick"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Trunk"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Vince"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Wendy"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Willow"
+tier = "C"
+score = 0.50
+rated = false
+
+# Unrated scaffold — update tier/score from live meta
+
+[[brawlers]]
+name = "Ziggy"
+tier = "C"
+score = 0.50
+rated = false
