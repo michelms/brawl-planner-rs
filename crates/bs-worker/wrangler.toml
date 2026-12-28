@@ -1,0 +1,16 @@
+name = "brawl-planner"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-12-28"
+
+[build]
+command = "worker-build --release"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[cache]
+enabled = true
+
+[vars]
+BS_API_BASE_URL = "https://bsproxy.royaleapi.dev/v1"

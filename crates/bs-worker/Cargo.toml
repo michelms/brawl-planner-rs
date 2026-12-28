@@ -1,0 +1,21 @@
+[package]
+name = "bs-worker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bs-core = { path = "../bs-core" }
+bs-data = { path = "../bs-data", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+worker = "0.10.0"
+
+[package.metadata.wasm-pack.profile.release]
+# Keep `-O` optimization; do not enable `strip`, which can drop custom Wasm
+# sections needed by worker-build/wrangler.
+wasm-opt = ["-O"]
