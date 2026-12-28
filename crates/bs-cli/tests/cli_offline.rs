@@ -85,6 +85,27 @@ const BRAWLERS_JSON: &str = r#"{
   ]
 }"#;
 
+const SYNC_ROSTER_META: &str = r##"# Minimal self-contained sync-roster fixture.
+
+[[brawlers]]
+name = "Shelly"
+tier = "B"
+score = 0.66
+
+[[brawlers]]
+name = "Spike"
+tier = "S"
+score = 0.95
+
+[[maps]]
+map_name = "Hard Rock Mine"
+mode = "gemGrab"
+picks = [
+  { brawler_name = "Spike", score = 0.90 },
+  { brawler_name = "Shelly", score = 0.72 },
+]
+"##;
+
 const APPLY_TIERS_META: &str = r##"# Custom apply-tiers test meta.
 
 [[brawlers]]
@@ -353,9 +374,7 @@ fn plan_rated_only_suppresses_unrated_rows_but_default_labels_them() {
 
 #[test]
 fn sync_roster_reports_missing_and_appends_only_missing_unrated_entries() {
-    let workspace_meta =
-        fs::read_to_string(manifest_dir().join("../../content/meta.toml")).expect("read meta.toml");
-    let meta = TempMeta::new("sync-roster", &workspace_meta);
+    let meta = TempMeta::new("sync-roster", SYNC_ROSTER_META);
     let brawlers = TempFixture::with_contents("brawlers-sync", BRAWLERS_JSON);
 
     let preview = Command::new(env!("CARGO_BIN_EXE_bs"))
@@ -378,11 +397,12 @@ fn sync_roster_reports_missing_and_appends_only_missing_unrated_entries() {
     assert!(preview_stdout.contains("official_count: 4"));
     assert!(preview_stdout.contains("in_meta: 2"));
     assert!(preview_stdout.contains("missing_count: 2"));
+    assert!(preview_stdout.contains("missing: Brock, Mandy"));
     assert!(preview_stdout.contains("Brock"));
     assert!(preview_stdout.contains("Mandy"));
     assert_eq!(
         fs::read_to_string(meta.path()).expect("read preview meta"),
-        workspace_meta
+        SYNC_ROSTER_META
     );
 
     let write = Command::new(env!("CARGO_BIN_EXE_bs"))
@@ -403,7 +423,7 @@ fn sync_roster_reports_missing_and_appends_only_missing_unrated_entries() {
         String::from_utf8_lossy(&write.stderr)
     );
     let updated = fs::read_to_string(meta.path()).expect("read updated meta");
-    assert!(updated.starts_with(&workspace_meta));
+    assert!(updated.starts_with(SYNC_ROSTER_META));
     assert!(updated.contains("# Unrated scaffold — update tier/score from live meta"));
     assert!(updated.contains("name = \"Brock\"\ntier = \"C\"\nscore = 0.50\nrated = false"));
     assert!(updated.contains("name = \"Mandy\"\ntier = \"C\"\nscore = 0.50\nrated = false"));
