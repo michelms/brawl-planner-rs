@@ -2,3 +2,6 @@
 .env
 .cache/
 reports/
+.wrangler/
+node_modules/
+crates/bs-worker/build/
