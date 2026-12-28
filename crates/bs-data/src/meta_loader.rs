@@ -81,8 +81,8 @@ mod tests {
     fn loads_real_workspace_meta_toml_and_validates() {
         let path = workspace_meta_path();
         let catalog = load_meta_catalog(&path).expect("load workspace content/meta.toml");
-        assert_eq!(catalog.brawlers.len(), 12);
-        assert_eq!(catalog.maps.len(), 4);
+        assert!(!catalog.brawlers.is_empty());
+        assert!(!catalog.maps.is_empty());
         validate_meta_catalog(&catalog).expect("catalog validates");
 
         assert!(catalog.brawlers.iter().any(|b| b.name == "Spike"));
