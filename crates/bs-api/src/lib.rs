@@ -4,6 +4,7 @@ pub mod cache;
 pub mod error;
 pub mod routes;
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -14,7 +15,8 @@ use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bs_core::{MetaCatalog, PlayerProfile};
-use bs_data::BrawlClient;
+use bs_data::{BrawlApiClient, BrawlClient, DataError};
+use tokio::sync::Semaphore;
 use tower_governor::GovernorError;
 use tower_governor::GovernorLayer;
 use tower_governor::governor::GovernorConfigBuilder;
@@ -23,8 +25,10 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
 
 pub use crate::cache::{
-    CachedEvents, DEFAULT_EVENTS_TTL_SECS, DEFAULT_MAX_ENTRIES, DEFAULT_PLAYER_TTL_SECS,
-    GroupedEvent, MemoryCache, PlayerDataSource, now_epoch_secs,
+    CachedEvents, CachedIcon, DEFAULT_EVENTS_TTL_SECS, DEFAULT_MAX_ENTRIES,
+    DEFAULT_PLAYER_TTL_SECS, GroupedEvent, ICON_CACHE_MAX_ENTRIES, ICON_HIT_TTL_SECS,
+    ICON_MISS_TTL_SECS, ICON_URL_MAP_TTL_SECS, IconCache, IconDataSource, MemoryCache,
+    PlayerDataSource, now_epoch_secs,
 };
 pub use crate::error::{ApiError, ErrorBody};
 
@@ -42,6 +46,24 @@ pub struct AppState {
     pub meta_as_of: Option<String>,
     pub data_source: Arc<dyn PlayerDataSource>,
     pub cache: MemoryCache,
+    pub icon_cache: IconCache,
+    pub icon_source: Arc<dyn IconDataSource>,
+}
+
+struct OfflineIconDataSource;
+
+#[async_trait]
+impl IconDataSource for OfflineIconDataSource {
+    async fn get_icon_url_map(&self) -> Result<HashMap<u64, String>, ApiError> {
+        Ok(HashMap::new())
+    }
+
+    async fn get_icon_bytes(
+        &self,
+        _url: &str,
+    ) -> Result<Option<(Vec<u8>, &'static str)>, ApiError> {
+        Ok(None)
+    }
 }
 
 impl AppState {
@@ -55,11 +77,23 @@ impl AppState {
             meta_as_of,
             data_source,
             cache: MemoryCache::default(),
+            icon_cache: IconCache::default(),
+            icon_source: Arc::new(OfflineIconDataSource),
         }
     }
 
     pub fn with_cache(mut self, cache: MemoryCache) -> Self {
         self.cache = cache;
+        self
+    }
+
+    pub fn with_icon_cache(mut self, icon_cache: IconCache) -> Self {
+        self.icon_cache = icon_cache;
+        self
+    }
+
+    pub fn with_icon_source(mut self, icon_source: Arc<dyn IconDataSource>) -> Self {
+        self.icon_source = icon_source;
         self
     }
 }
@@ -91,6 +125,50 @@ impl PlayerDataSource for BrawlDataSource {
             .await
             .map_err(ApiError::from)?;
         Ok(bs_data::deduplicate_events(&raw))
+    }
+}
+
+/// Production icon source backed by [`BrawlApiClient`] with bounded CDN concurrency.
+pub struct BrawlIconDataSource {
+    client: BrawlApiClient,
+    fetch_semaphore: Arc<Semaphore>,
+}
+
+impl BrawlIconDataSource {
+    pub fn new(client: BrawlApiClient) -> Self {
+        Self {
+            client,
+            fetch_semaphore: Arc::new(Semaphore::new(8)),
+        }
+    }
+}
+
+#[async_trait]
+impl IconDataSource for BrawlIconDataSource {
+    async fn get_icon_url_map(&self) -> Result<HashMap<u64, String>, ApiError> {
+        self.client
+            .fetch_brawler_icon_urls(false)
+            .await
+            .map_err(|error| match error {
+                DataError::Io { .. }
+                | DataError::Json { .. }
+                | DataError::CacheCorruption(_)
+                | DataError::InvalidConfig(_) => ApiError::Internal,
+                _ => ApiError::UpstreamUnavailable,
+            })
+    }
+
+    async fn get_icon_bytes(&self, url: &str) -> Result<Option<(Vec<u8>, &'static str)>, ApiError> {
+        let _permit = self
+            .fetch_semaphore
+            .acquire()
+            .await
+            .map_err(|_| ApiError::Internal)?;
+        match self.client.fetch_icon_bytes(url).await {
+            Ok(pair) => Ok(Some(pair)),
+            Err(DataError::IconNotFound) => Ok(None),
+            Err(_) => Err(ApiError::UpstreamUnavailable),
+        }
     }
 }
 
@@ -167,18 +245,11 @@ pub fn build_router(
     allowed_origins: &[String],
     enable_rate_limit: bool,
 ) -> Router {
-    let mut router = Router::new()
-        .route("/", get(routes::index))
-        .route("/styles.css", get(routes::styles))
-        .route("/app.js", get(routes::app_js))
-        .route("/favicon.svg", get(routes::favicon_svg))
-        .route("/favicon.ico", get(routes::favicon_ico))
-        .route("/api/v1/health", get(routes::health))
+    let mut governed = Router::new()
         .route("/api/v1/events/active", get(routes::active_events))
         .route("/api/v1/players/{tag}/plan", get(routes::player_plan))
         .route("/api/v1/players/{tag}/maps", get(routes::player_maps))
-        .with_state(state)
-        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES));
+        .with_state(Arc::clone(&state));
 
     if enable_rate_limit {
         let config = GovernorConfigBuilder::<PeerIpKeyExtractor, _>::default()
@@ -188,13 +259,28 @@ pub fn build_router(
         match config {
             Some(config) => {
                 let layer = GovernorLayer::new(config).error_handler(governor_error_response);
-                router = router.layer(layer);
+                governed = governed.layer(layer);
             }
             None => {
                 return fail_closed_router();
             }
         }
     }
+
+    let ungoverned = Router::new()
+        .route("/", get(routes::index))
+        .route("/styles.css", get(routes::styles))
+        .route("/app.js", get(routes::app_js))
+        .route("/favicon.svg", get(routes::favicon_svg))
+        .route("/favicon.ico", get(routes::favicon_ico))
+        .route("/api/v1/health", get(routes::health))
+        .route("/api/v1/brawlers/{id}/icon", get(routes::brawler_icon))
+        .with_state(state);
+
+    let mut router = Router::new()
+        .merge(ungoverned)
+        .merge(governed)
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES));
 
     if let Some(cors) = build_cors_layer(allowed_origins) {
         router = router.layer(cors);

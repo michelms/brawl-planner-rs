@@ -415,8 +415,10 @@ select:focus {
   align-items: center;
   justify-content: center;
   flex: 0 0 28px;
+  flex-shrink: 0;
   width: 28px;
   height: 28px;
+  overflow: hidden;
   border-radius: 50%;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -424,6 +426,13 @@ select:focus {
   font-size: 0.68rem;
   font-weight: 800;
   letter-spacing: 0.02em;
+}
+
+.brawler-avatar-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .brawler-name {

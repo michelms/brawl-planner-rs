@@ -19,6 +19,9 @@ pub enum ApiError {
     #[error("player not found")]
     PlayerNotFound,
 
+    #[error("not found")]
+    NotFound,
+
     #[error("rate limited")]
     RateLimited { retry_after_secs: Option<u64> },
 
@@ -52,6 +55,12 @@ impl IntoResponse for ApiError {
                 StatusCode::NOT_FOUND,
                 "player_not_found",
                 "player not found".to_string(),
+                None,
+            ),
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "not found".to_string(),
                 None,
             ),
             Self::RateLimited { retry_after_secs } => (
@@ -110,6 +119,10 @@ impl From<DataError> for ApiError {
         match error {
             DataError::Core(core) => Self::from(core),
             DataError::PlayerNotFound { .. } => Self::PlayerNotFound,
+            DataError::IconNotFound => Self::NotFound,
+            DataError::IconTooLarge | DataError::UnsupportedIconContentType => {
+                Self::UpstreamUnavailable
+            }
             DataError::RateLimited { retry_after_secs } => Self::RateLimited { retry_after_secs },
             DataError::UnauthorizedIp { .. } | DataError::InvalidCredentials { .. } => {
                 Self::UpstreamAuth

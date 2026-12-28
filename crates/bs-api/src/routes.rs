@@ -2,10 +2,11 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{StatusCode, header};
-use axum::response::IntoResponse;
+use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use bs_core::{
     MapRecommendation, MetaCatalog, PlayerProfile, UpgradeConfig, UpgradeRecommendation,
     normalize_player_tag, rank_upgrades, recommend_by_map_mode,
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use crate::DISCLAIMER;
-use crate::cache::{GroupedEvent, now_epoch_secs};
+use crate::cache::{CachedIcon, GroupedEvent, now_epoch_secs};
 use crate::error::ApiError;
 
 const HTML_MIME: &str = "text/html; charset=utf-8";
@@ -23,6 +24,7 @@ const CSS_MIME: &str = "text/css; charset=utf-8";
 const JS_MIME: &str = "application/javascript; charset=utf-8";
 const SVG_MIME: &str = "image/svg+xml; charset=utf-8";
 const FAVICON_CACHE_CONTROL: &str = "public, max-age=86400";
+const ICON_CACHE_CONTROL: &str = "public, max-age=86400";
 
 pub async fn index() -> impl IntoResponse {
     (
@@ -57,6 +59,76 @@ pub async fn favicon_svg() -> impl IntoResponse {
 
 pub async fn favicon_ico() -> StatusCode {
     StatusCode::NO_CONTENT
+}
+
+pub async fn brawler_icon(
+    State(state): State<Arc<AppState>>,
+    Path(raw_id): Path<String>,
+) -> Result<Response, ApiError> {
+    let Ok(id) = raw_id.parse::<u64>() else {
+        return Err(ApiError::BadRequest("invalid brawler id".to_string()));
+    };
+    if id == 0 {
+        return Err(ApiError::NotFound);
+    }
+
+    let now = now_epoch_secs();
+    if let Some(cached) = state.icon_cache.get(id, now) {
+        return icon_response(cached);
+    }
+
+    let url_map = match state.icon_cache.get_url_map(now) {
+        Some(map) => map,
+        None => {
+            let map = state.icon_source.get_icon_url_map().await?;
+            state
+                .icon_cache
+                .insert_url_map(map.clone(), now_epoch_secs());
+            map
+        }
+    };
+
+    let Some(url) = url_map.get(&id) else {
+        state.icon_cache.insert_missing(id, now_epoch_secs());
+        return Err(ApiError::NotFound);
+    };
+
+    let Some((bytes, content_type)) = state.icon_source.get_icon_bytes(url).await? else {
+        state.icon_cache.insert_missing(id, now_epoch_secs());
+        return Err(ApiError::NotFound);
+    };
+
+    let bytes: Arc<[u8]> = Arc::from(bytes);
+    state
+        .icon_cache
+        .insert_found(id, Arc::clone(&bytes), content_type, now_epoch_secs());
+    Ok(icon_found_response(&bytes, content_type))
+}
+
+fn icon_response(cached: CachedIcon) -> Result<Response, ApiError> {
+    match cached {
+        CachedIcon::Found {
+            bytes,
+            content_type,
+        } => Ok(icon_found_response(&bytes, content_type)),
+        CachedIcon::Missing => Err(ApiError::NotFound),
+    }
+}
+
+fn icon_found_response(bytes: &[u8], content_type: &'static str) -> Response {
+    let mut response = Response::new(Body::from(bytes.to_vec()));
+    *response.status_mut() = StatusCode::OK;
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(ICON_CACHE_CONTROL),
+    );
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    response
 }
 
 #[derive(Debug, Serialize)]

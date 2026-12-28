@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -12,11 +13,21 @@ use crate::error::DataError;
 /// Hosts allowed for the optional BrawlAPI hydration source.
 pub const BRAWLAPI_HOST_ALLOWLIST: [&str; 1] = ["api.brawlapi.com"];
 
+/// Hosts allowed for BrawlAPI brawler portrait CDN assets.
+pub const BRAWL_CDN_HOST_ALLOWLIST: [&str; 1] = ["cdn.brawlify.com"];
+
+/// Maximum accepted icon payload size (512 KiB).
+pub const MAX_ICON_BYTES: usize = 512 * 1024;
+
 const MAPS_CACHE_KEY: &str = "brawlapi_maps";
 const BRAWLERS_CACHE_KEY: &str = "brawlapi_brawlers";
+const BRAWLER_ICON_URLS_CACHE_KEY: &str = "brawlapi_brawler_icon_urls";
+const ICON_URLS_CACHE_TTL_SECS: u64 = 86_400;
 const CONNECT_TIMEOUT_SECS: u64 = 10;
 const REQUEST_TIMEOUT_SECS: u64 = 15;
 const OUTER_TIMEOUT_SECS: u64 = 20;
+const CDN_CONNECT_TIMEOUT_SECS: u64 = 5;
+const CDN_REQUEST_TIMEOUT_SECS: u64 = 10;
 const MAX_REDIRECT_HOPS: usize = 5;
 
 /// Minimal normalized map/mode descriptor for optional hydration.
@@ -90,6 +101,71 @@ pub fn validate_redirect_url(url: &Url) -> Result<(), DataError> {
     validate_allowed_url(url, url.as_str(), false)
 }
 
+fn validate_cdn_url(url: &Url) -> Result<(), DataError> {
+    let raw_url = url.as_str();
+    if url.scheme() != "https" {
+        return Err(DataError::DisallowedHost {
+            url: raw_url.to_string(),
+            reason: format!("scheme must be https, got '{}'", url.scheme()),
+        });
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(DataError::DisallowedHost {
+            url: raw_url.to_string(),
+            reason: "userinfo is not allowed in URLs".to_string(),
+        });
+    }
+    if url.port().is_some() {
+        return Err(DataError::DisallowedHost {
+            url: raw_url.to_string(),
+            reason: "explicit ports are not allowed in URLs".to_string(),
+        });
+    }
+    let Some(host) = url.host_str() else {
+        return Err(DataError::DisallowedHost {
+            url: raw_url.to_string(),
+            reason: "URL has no host".to_string(),
+        });
+    };
+    if !BRAWL_CDN_HOST_ALLOWLIST
+        .iter()
+        .any(|allowed| host.eq_ignore_ascii_case(allowed))
+    {
+        return Err(DataError::DisallowedHost {
+            url: raw_url.to_string(),
+            reason: format!("host '{host}' is not in the Brawl CDN allowlist"),
+        });
+    }
+    if url.query().is_some() {
+        return Err(DataError::DisallowedHost {
+            url: raw_url.to_string(),
+            reason: "query strings are not allowed in icon URLs".to_string(),
+        });
+    }
+    if url.fragment().is_some() {
+        return Err(DataError::DisallowedHost {
+            url: raw_url.to_string(),
+            reason: "fragments are not allowed in icon URLs".to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Validate an HTTPS Brawl CDN icon URL.
+pub fn validate_icon_url(raw: &str) -> Result<Url, DataError> {
+    let url = Url::parse(raw).map_err(|_| DataError::DisallowedHost {
+        url: raw.to_string(),
+        reason: "invalid URL".to_string(),
+    })?;
+    validate_icon_redirect_url(&url)?;
+    Ok(url)
+}
+
+/// Validate one CDN redirect hop against the Brawl CDN allowlist.
+pub fn validate_icon_redirect_url(url: &Url) -> Result<(), DataError> {
+    validate_cdn_url(url)
+}
+
 fn build_endpoint_url(base_url: &str, endpoint: &str) -> Result<String, DataError> {
     let base = validate_base_url(base_url)?;
     let trimmed_base = base.as_str().trim_end_matches('/');
@@ -125,6 +201,82 @@ struct BrawlApiGameModeDto {
 enum BrawlApiGameModeField {
     Object(BrawlApiGameModeDto),
     Name(String),
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct BrawlApiBrawlersPayload {
+    list: Vec<BrawlApiBrawlerDto>,
+}
+
+/// Minimal BrawlAPI `/v1/brawlers` wire entry with portrait URL fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BrawlApiBrawlerDto {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub image_url2: Option<String>,
+    #[serde(default)]
+    pub image_url3: Option<String>,
+}
+
+/// Parse a BrawlAPI `/v1/brawlers` response into brawler wire DTOs.
+pub fn parse_brawlapi_brawlers_json(bytes: &[u8]) -> Result<Vec<BrawlApiBrawlerDto>, DataError> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|source| DataError::Json {
+            context: "parse brawlapi brawlers response".to_string(),
+            source,
+        })?;
+
+    let brawlers: Vec<BrawlApiBrawlerDto> = if value.is_array() {
+        serde_json::from_value(value).map_err(|source| DataError::Json {
+            context: "parse brawlapi brawlers array".to_string(),
+            source,
+        })?
+    } else {
+        let payload: BrawlApiBrawlersPayload =
+            serde_json::from_value(value).map_err(|source| DataError::Json {
+                context: "parse brawlapi brawlers payload".to_string(),
+                source,
+            })?;
+        payload.list
+    };
+
+    Ok(brawlers)
+}
+
+/// Prefer borderless `imageUrl2`, falling back to bordered `imageUrl`.
+pub fn select_brawler_icon_url(brawler: &BrawlApiBrawlerDto) -> Option<&str> {
+    let borderless = brawler
+        .image_url2
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    borderless.or_else(|| {
+        brawler
+            .image_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    })
+}
+
+/// Sniff a supported image content type from magic bytes only.
+pub fn detect_image_content_type(bytes: &[u8]) -> Option<&'static str> {
+    const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if bytes.starts_with(&PNG_MAGIC) {
+        return Some("image/png");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    None
 }
 
 /// Parse a BrawlAPI maps response into minimal normalized descriptors.
@@ -222,6 +374,7 @@ impl Default for BrawlApiClientConfig {
 pub struct BrawlApiClient {
     config: BrawlApiClientConfig,
     http: reqwest::Client,
+    cdn_http: reqwest::Client,
     cache: DiskCache,
 }
 
@@ -254,10 +407,27 @@ impl BrawlApiClient {
             .build()
             .map_err(|err| DataError::Http(sanitize_reqwest_error(&err)))?;
 
+        let cdn_redirect_policy = Policy::custom(|attempt| {
+            if attempt.previous().len() >= MAX_REDIRECT_HOPS {
+                return attempt.error("too many redirects");
+            }
+            match validate_icon_redirect_url(attempt.url()) {
+                Ok(()) => attempt.follow(),
+                Err(_) => attempt.error("redirect blocked by Brawl CDN host allowlist"),
+            }
+        });
+        let cdn_http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(CDN_CONNECT_TIMEOUT_SECS))
+            .timeout(Duration::from_secs(CDN_REQUEST_TIMEOUT_SECS))
+            .redirect(cdn_redirect_policy)
+            .build()
+            .map_err(|err| DataError::Http(sanitize_reqwest_error(&err)))?;
+
         let cache = DiskCache::new(&config.cache_dir);
         Ok(Self {
             config,
             http,
+            cdn_http,
             cache,
         })
     }
@@ -312,6 +482,87 @@ impl BrawlApiClient {
             })?;
         self.cache.write_now(BRAWLERS_CACHE_KEY, &payload)?;
         Ok(payload)
+    }
+
+    /// Fetch and cache the validated `brawler_id -> icon_url` map from BrawlAPI.
+    pub async fn fetch_brawler_icon_urls(
+        &self,
+        force_refresh: bool,
+    ) -> Result<HashMap<u64, String>, DataError> {
+        if !force_refresh {
+            let now = current_epoch_secs();
+            if let Some(cached) = self.cache.read_if_fresh::<HashMap<u64, String>>(
+                BRAWLER_ICON_URLS_CACHE_KEY,
+                ICON_URLS_CACHE_TTL_SECS,
+                now,
+            )? {
+                return Ok(cached);
+            }
+        }
+
+        let url = build_endpoint_url(&self.config.base_url, "brawlers")?;
+        let bytes = self.fetch_bytes(&url).await?;
+        let brawlers = parse_brawlapi_brawlers_json(&bytes)?;
+
+        let mut urls = HashMap::new();
+        for brawler in brawlers {
+            if brawler.id == 0 {
+                continue;
+            }
+            let Some(raw_icon_url) = select_brawler_icon_url(&brawler) else {
+                continue;
+            };
+            if let Ok(validated) = validate_icon_url(raw_icon_url) {
+                urls.insert(brawler.id, validated.to_string());
+            }
+        }
+
+        self.cache.write_now(BRAWLER_ICON_URLS_CACHE_KEY, &urls)?;
+        Ok(urls)
+    }
+
+    /// Fetch a bounded, magic-byte-validated brawler portrait from the CDN.
+    pub async fn fetch_icon_bytes(&self, url: &str) -> Result<(Vec<u8>, &'static str), DataError> {
+        let validated = validate_icon_url(url)?;
+        let mut response = self
+            .cdn_http
+            .get(validated)
+            .send()
+            .await
+            .map_err(|err| DataError::Http(sanitize_reqwest_error(&err)))?;
+
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(DataError::IconNotFound);
+        }
+        if status != reqwest::StatusCode::OK {
+            return Err(DataError::Http(format!(
+                "icon upstream returned HTTP {}",
+                status.as_u16()
+            )));
+        }
+        if response
+            .content_length()
+            .is_some_and(|len| len > MAX_ICON_BYTES as u64)
+        {
+            return Err(DataError::IconTooLarge);
+        }
+
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|err| DataError::Http(sanitize_reqwest_error(&err)))?
+        {
+            if bytes.len().saturating_add(chunk.len()) > MAX_ICON_BYTES {
+                return Err(DataError::IconTooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+
+        let content_type =
+            detect_image_content_type(&bytes).ok_or(DataError::UnsupportedIconContentType)?;
+        Ok((bytes, content_type))
     }
 
     async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, DataError> {
@@ -427,6 +678,113 @@ mod tests {
                 validate_redirect_url(&url),
                 Err(DataError::DisallowedHost { .. })
             ));
+        }
+    }
+
+    #[test]
+    fn parses_brawlapi_brawlers_and_prefers_borderless_icon() {
+        let payload = br#"{
+            "list": [
+                {
+                    "id": 16000110,
+                    "name": "Vince",
+                    "imageUrl": "https://cdn.brawlify.com/brawlers/borders/16000110.png",
+                    "imageUrl2": "https://cdn.brawlify.com/brawlers/borderless/16000110.png",
+                    "imageUrl3": "https://cdn.brawlify.com/brawlers/emoji/16000110.png"
+                },
+                {
+                    "id": 16000111,
+                    "name": "Fallback",
+                    "imageUrl": "https://cdn.brawlify.com/brawlers/borders/16000111.png"
+                },
+                {
+                    "id": 16000112,
+                    "name": "EmptyBorderless",
+                    "imageUrl": "https://cdn.brawlify.com/brawlers/borders/16000112.png",
+                    "imageUrl2": "   "
+                },
+                {
+                    "id": 16000113,
+                    "name": "NoImages"
+                }
+            ]
+        }"#;
+
+        let brawlers = parse_brawlapi_brawlers_json(payload).expect("parse brawlers");
+        assert_eq!(brawlers.len(), 4);
+        assert_eq!(brawlers[0].id, 16000110);
+        assert_eq!(brawlers[0].name, "Vince");
+        assert_eq!(
+            brawlers[0].image_url3.as_deref(),
+            Some("https://cdn.brawlify.com/brawlers/emoji/16000110.png")
+        );
+        assert_eq!(
+            select_brawler_icon_url(&brawlers[0]),
+            Some("https://cdn.brawlify.com/brawlers/borderless/16000110.png")
+        );
+        assert_eq!(
+            select_brawler_icon_url(&brawlers[1]),
+            Some("https://cdn.brawlify.com/brawlers/borders/16000111.png")
+        );
+        assert_eq!(
+            select_brawler_icon_url(&brawlers[2]),
+            Some("https://cdn.brawlify.com/brawlers/borders/16000112.png")
+        );
+        assert_eq!(select_brawler_icon_url(&brawlers[3]), None);
+    }
+
+    #[test]
+    fn validates_icon_url_and_redirects_strictly() {
+        let good = "https://cdn.brawlify.com/brawlers/borderless/16000110.png";
+        let parsed = validate_icon_url(good).expect("valid icon URL");
+        assert_eq!(parsed.host_str(), Some("cdn.brawlify.com"));
+        assert!(validate_icon_redirect_url(&parsed).is_ok());
+
+        for bad in [
+            "http://cdn.brawlify.com/brawlers/borderless/16000110.png",
+            "https://evil.example/brawlers/borderless/16000110.png",
+            "https://api.brawlapi.com/brawlers/borderless/16000110.png",
+            "https://user:pass@cdn.brawlify.com/brawlers/borderless/16000110.png",
+            "https://cdn.brawlify.com/brawlers/borderless/16000110.png?token=x",
+            "https://cdn.brawlify.com/brawlers/borderless/16000110.png#frag",
+            "https://cdn.brawlify.com:8443/brawlers/borderless/16000110.png",
+        ] {
+            assert!(
+                matches!(
+                    validate_icon_url(bad),
+                    Err(DataError::DisallowedHost { .. })
+                ),
+                "expected DisallowedHost for {bad:?}"
+            );
+            let url = Url::parse(bad).expect("parse bad icon URL");
+            assert!(
+                matches!(
+                    validate_icon_redirect_url(&url),
+                    Err(DataError::DisallowedHost { .. })
+                ),
+                "expected redirect rejection for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_image_content_type_from_magic_bytes() {
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        let webp = b"RIFF\x24\x00\x00\x00WEBPVP8 ";
+        let jpeg = b"\xFF\xD8\xFF\xE0\x00\x10JFIF";
+
+        assert_eq!(detect_image_content_type(png), Some("image/png"));
+        assert_eq!(detect_image_content_type(webp), Some("image/webp"));
+        assert_eq!(detect_image_content_type(jpeg), Some("image/jpeg"));
+
+        for bad in [
+            b"<!doctype html><html></html>".as_slice(),
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".as_slice(),
+            b"{\"error\":\"not an image\"}".as_slice(),
+            b"RIFF\x24\x00\x00\x00AVI ".as_slice(),
+            b"".as_slice(),
+        ] {
+            assert_eq!(detect_image_content_type(bad), None);
         }
     }
 }
