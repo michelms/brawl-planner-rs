@@ -1,5 +1,6 @@
 mod env;
 mod format;
+mod tiers;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -49,6 +50,8 @@ enum Commands {
     Active(ActiveArgs),
     /// Diff official brawlers against the meta catalog and optionally scaffold missing ones.
     SyncRoster(SyncRosterArgs),
+    /// Apply a plain-text tier list to brawler ratings in meta.toml.
+    ApplyTiers(ApplyTiersArgs),
     /// Serve the Axum 0.8 web app and JSON API.
     Serve(ServeArgs),
 }
@@ -177,6 +180,29 @@ struct SyncRosterArgs {
 }
 
 #[derive(Debug, Args)]
+struct ApplyTiersArgs {
+    /// Path to the meta catalog TOML file.
+    #[arg(long, default_value = "content/meta.toml")]
+    meta: PathBuf,
+
+    /// Plain-text tier list file.
+    #[arg(long)]
+    input: PathBuf,
+
+    /// Source label written into the meta header comment.
+    #[arg(long)]
+    source: String,
+
+    /// Tier list date in YYYY-MM-DD format.
+    #[arg(long)]
+    date: String,
+
+    /// Write changes atomically instead of dry-run.
+    #[arg(long)]
+    write: bool,
+}
+
+#[derive(Debug, Args)]
 struct ServeArgs {
     #[command(flatten)]
     common: CommonArgs,
@@ -266,6 +292,13 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Commands::Maps(args) => run_maps(args).await,
         Commands::Active(args) => run_active(args).await,
         Commands::SyncRoster(args) => run_sync_roster(args).await,
+        Commands::ApplyTiers(args) => tiers::run_apply_tiers(
+            &args.meta,
+            &args.input,
+            &args.source,
+            &args.date,
+            args.write,
+        ),
         Commands::Serve(args) => run_serve(args).await,
     }
 }
