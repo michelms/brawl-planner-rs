@@ -1,3 +1,4 @@
+#[cfg(feature = "native")]
 use std::path::Path;
 
 use bs_core::{MetaCatalog, validate_meta_catalog};
@@ -5,20 +6,14 @@ use bs_core::{MetaCatalog, validate_meta_catalog};
 use crate::dto::normalize_brawler_name;
 use crate::error::DataError;
 
-/// Load and validate a meta catalog TOML file.
+/// Parse, normalize, and validate a meta catalog TOML document.
 ///
 /// Brawler names in both `brawlers` and map `picks` are normalized to canonical
 /// Title Case so `content/meta.toml` entries match player brawler names mapped
 /// from the official API, where names arrive uppercase (for example `"SHELLY"`).
-pub fn load_meta_catalog(path: &Path) -> Result<MetaCatalog, DataError> {
-    let path_str = path.display().to_string();
-    let contents = std::fs::read_to_string(path).map_err(|source| DataError::Io {
-        path: path_str.clone(),
-        source,
-    })?;
-
-    let mut catalog: MetaCatalog = toml::from_str(&contents).map_err(|source| DataError::Toml {
-        path: path_str,
+pub fn parse_meta_catalog(raw: &str) -> Result<MetaCatalog, DataError> {
+    let mut catalog: MetaCatalog = toml::from_str(raw).map_err(|source| DataError::Toml {
+        path: "content/meta.toml".to_string(),
         source,
     })?;
 
@@ -35,8 +30,102 @@ pub fn load_meta_catalog(path: &Path) -> Result<MetaCatalog, DataError> {
     Ok(catalog)
 }
 
+/// Load, parse, normalize, and validate a meta catalog TOML file.
+#[cfg(feature = "native")]
+pub fn load_meta_catalog(path: &Path) -> Result<MetaCatalog, DataError> {
+    let path_str = path.display().to_string();
+    let contents = std::fs::read_to_string(path).map_err(|source| DataError::Io {
+        path: path_str.clone(),
+        source,
+    })?;
+
+    parse_meta_catalog(&contents).map_err(|error| match error {
+        DataError::Toml { source, .. } => DataError::Toml {
+            path: path_str,
+            source,
+        },
+        other => other,
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use bs_core::CoreError;
+
+    use super::*;
+
+    #[test]
+    fn parses_real_workspace_meta_toml() {
+        let catalog = parse_meta_catalog(include_str!("../../../content/meta.toml"))
+            .expect("parse workspace content/meta.toml");
+        assert!(!catalog.brawlers.is_empty());
+        assert!(!catalog.maps.is_empty());
+        validate_meta_catalog(&catalog).expect("catalog validates");
+
+        assert!(catalog.brawlers.iter().any(|b| b.name == "Spike"));
+        assert!(catalog.brawlers.iter().any(|b| b.name == "Nita"));
+        assert!(catalog.maps.iter().any(|map| map.mode == "gemGrab"));
+        assert!(catalog.maps.iter().any(|map| map.mode == "brawlBall"));
+        assert!(catalog.maps.iter().any(|map| map.mode == "knockout"));
+        assert!(catalog.maps.iter().any(|map| map.mode == "hotZone"));
+    }
+
+    #[test]
+    fn rejects_malformed_toml() {
+        assert!(matches!(
+            parse_meta_catalog("[[brawlers]\nname = \"Shelly\"\n"),
+            Err(DataError::Toml { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_and_nan_scores() {
+        let invalid = r#"
+[[brawlers]]
+name = "Shelly"
+tier = "S"
+score = 1.25
+"#;
+        assert!(matches!(
+            parse_meta_catalog(invalid),
+            Err(DataError::Core(CoreError::InvalidMetaConfig(_)))
+        ));
+
+        let nan = r#"
+[[brawlers]]
+name = "Shelly"
+tier = "S"
+score = nan
+"#;
+        assert!(matches!(
+            parse_meta_catalog(nan),
+            Err(DataError::Core(CoreError::NonFiniteScore(_)))
+        ));
+    }
+
+    #[test]
+    fn normalizes_catalog_and_pick_name_casing() {
+        let catalog = parse_meta_catalog(
+            r#"
+[[brawlers]]
+name = "sHeLlY"
+tier = "S"
+score = 0.9
+
+[[maps]]
+map_name = "Hard Rock Mine"
+mode = "gemGrab"
+picks = [{ brawler_name = "SHELLY", score = 0.8 }]
+"#,
+        )
+        .expect("parse normalized catalog");
+        assert_eq!(catalog.brawlers[0].name, "Shelly");
+        assert_eq!(catalog.maps[0].picks[0].brawler_name, "Shelly");
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod native_tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -87,23 +176,21 @@ mod tests {
 
         assert!(catalog.brawlers.iter().any(|b| b.name == "Spike"));
         assert!(catalog.brawlers.iter().any(|b| b.name == "Nita"));
-        assert!(catalog.maps.iter().any(|map| map.mode == "gemGrab"));
-        assert!(catalog.maps.iter().any(|map| map.mode == "brawlBall"));
-        assert!(catalog.maps.iter().any(|map| map.mode == "knockout"));
-        assert!(catalog.maps.iter().any(|map| map.mode == "hotZone"));
     }
 
     #[test]
-    fn rejects_malformed_toml() {
+    fn rejects_malformed_toml_file() {
         let file = TempFile::new("malformed", "[[brawlers]\nname = \"Shelly\"\n");
-        assert!(matches!(
-            load_meta_catalog(file.path()),
-            Err(DataError::Toml { .. })
-        ));
+        match load_meta_catalog(file.path()) {
+            Err(DataError::Toml { path, .. }) => {
+                assert_eq!(path, file.path().display().to_string())
+            }
+            other => panic!("expected Toml error, got {other:?}"),
+        }
     }
 
     #[test]
-    fn rejects_invalid_and_nan_scores() {
+    fn rejects_invalid_and_nan_scores_from_file() {
         let invalid = TempFile::new(
             "invalid-score",
             r#"
@@ -134,7 +221,7 @@ score = nan
     }
 
     #[test]
-    fn normalizes_catalog_and_pick_name_casing() {
+    fn normalizes_catalog_and_pick_name_casing_from_file() {
         let file = TempFile::new(
             "casing",
             r#"

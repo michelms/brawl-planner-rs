@@ -5,11 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = ["native"]
+native = ["dep:reqwest", "dep:tokio"]
+
 [dependencies]
 bs-core = { path = "../bs-core" }
-reqwest.workspace = true
+reqwest = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, optional = true }
+url = "2"
