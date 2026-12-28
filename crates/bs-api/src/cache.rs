@@ -1,9 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use bs_core::PlayerProfile;
+use bs_data::BrawlerMetadataDto;
 
 use crate::error::ApiError;
 
@@ -17,6 +18,7 @@ pub const ICON_CACHE_MAX_ENTRIES: usize = 160;
 pub const ICON_HIT_TTL_SECS: u64 = 86_400;
 pub const ICON_MISS_TTL_SECS: u64 = 3_600;
 pub const ICON_URL_MAP_TTL_SECS: u64 = 86_400;
+pub const METADATA_TTL_SECS: u64 = 86_400;
 
 const EVENTS_KEY: &str = "events:active";
 
@@ -38,11 +40,14 @@ pub trait PlayerDataSource: Send + Sync {
     async fn get_active_events(&self) -> Result<Vec<GroupedEvent>, ApiError>;
 }
 
-/// Source abstraction for brawler portrait URLs and image bytes.
+/// Source abstraction for brawler portrait URLs, image bytes, and metadata.
 #[async_trait]
 pub trait IconDataSource: Send + Sync {
     async fn get_icon_url_map(&self) -> Result<HashMap<u64, String>, ApiError>;
     async fn get_icon_bytes(&self, url: &str) -> Result<Option<(Vec<u8>, &'static str)>, ApiError>;
+    async fn get_brawler_metadata(&self) -> Result<BTreeMap<u64, BrawlerMetadataDto>, ApiError> {
+        Ok(BTreeMap::new())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -245,10 +250,17 @@ struct IconUrlMapEntry {
     expires_at_epoch_secs: u64,
 }
 
+#[derive(Debug)]
+struct MetadataEntry {
+    map: BTreeMap<u64, BrawlerMetadataDto>,
+    expires_at_epoch_secs: u64,
+}
+
 #[derive(Debug, Default)]
 struct IconCacheInner {
     icons: HashMap<u64, IconEntry>,
     url_map: Option<IconUrlMapEntry>,
+    metadata: Option<MetadataEntry>,
     next_sequence: u64,
 }
 
@@ -378,6 +390,27 @@ impl IconCache {
         });
     }
 
+    pub fn get_metadata(&self, now_epoch_secs: u64) -> Option<BTreeMap<u64, BrawlerMetadataDto>> {
+        let mut inner = self.lock_inner();
+        let expired = inner
+            .metadata
+            .as_ref()
+            .is_some_and(|entry| now_epoch_secs >= entry.expires_at_epoch_secs);
+        if expired {
+            inner.metadata = None;
+            return None;
+        }
+        inner.metadata.as_ref().map(|entry| entry.map.clone())
+    }
+
+    pub fn insert_metadata(&self, map: BTreeMap<u64, BrawlerMetadataDto>, now_epoch_secs: u64) {
+        let mut inner = self.lock_inner();
+        inner.metadata = Some(MetadataEntry {
+            map,
+            expires_at_epoch_secs: now_epoch_secs.saturating_add(METADATA_TTL_SECS),
+        });
+    }
+
     fn lock_inner(&self) -> MutexGuard<'_, IconCacheInner> {
         match self.inner.lock() {
             Ok(guard) => guard,
@@ -489,5 +522,21 @@ mod tests {
         cache.insert_url_map(urls.clone(), 300);
         assert_eq!(cache.get_url_map(86_699), Some(urls));
         assert!(cache.get_url_map(86_700).is_none());
+
+        let mut metadata = BTreeMap::new();
+        metadata.insert(
+            7,
+            BrawlerMetadataDto {
+                id: 7,
+                name: "Shelly".to_string(),
+                brawler_class: Some("Damage Dealer".to_string()),
+                rarity: Some("Starting Brawler".to_string()),
+                rarity_color: Some("#b9eaff".to_string()),
+            },
+        );
+        assert!(cache.get_metadata(300).is_none());
+        cache.insert_metadata(metadata.clone(), 300);
+        assert_eq!(cache.get_metadata(86_699), Some(metadata));
+        assert!(cache.get_metadata(86_700).is_none());
     }
 }

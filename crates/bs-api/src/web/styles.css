@@ -435,8 +435,23 @@ select:focus {
   object-fit: cover;
 }
 
+.brawler-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
 .brawler-name {
   font-weight: 700;
+}
+
+.brawler-subtitle {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .pill.unrated {
@@ -470,6 +485,7 @@ select:focus {
   padding: 0.68rem 0.72rem;
   border-bottom: 1px solid var(--border);
   text-align: left;
+  vertical-align: middle;
   white-space: nowrap;
 }
 

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use bs_api::{
     PlayerDataSource, build_router,
 };
 use bs_core::{AccountBrawler, BuffieState, PlayerProfile};
-use bs_data::{EventWindowDto, load_meta_catalog, map_status_error_with_body};
+use bs_data::{BrawlerMetadataDto, EventWindowDto, load_meta_catalog, map_status_error_with_body};
 use tower::ServiceExt;
 
 struct FakeSource {
@@ -63,7 +63,9 @@ impl PlayerDataSource for FakeSource {
 struct FakeIconSource {
     url_map_calls: AtomicUsize,
     icon_calls: AtomicUsize,
+    metadata_calls: AtomicUsize,
     urls: HashMap<u64, String>,
+    metadata: BTreeMap<u64, BrawlerMetadataDto>,
     bytes: Vec<u8>,
     content_type: &'static str,
 }
@@ -73,10 +75,17 @@ impl FakeIconSource {
         Self {
             url_map_calls: AtomicUsize::new(0),
             icon_calls: AtomicUsize::new(0),
+            metadata_calls: AtomicUsize::new(0),
             urls,
+            metadata: BTreeMap::new(),
             bytes: b"\x89PNG\r\n\x1a\nfake-icon-payload".to_vec(),
             content_type: "image/png",
         }
+    }
+
+    fn with_metadata(mut self, metadata: BTreeMap<u64, BrawlerMetadataDto>) -> Self {
+        self.metadata = metadata;
+        self
     }
 }
 
@@ -94,6 +103,11 @@ impl IconDataSource for FakeIconSource {
         } else {
             Ok(None)
         }
+    }
+
+    async fn get_brawler_metadata(&self) -> Result<BTreeMap<u64, BrawlerMetadataDto>, ApiError> {
+        self.metadata_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.metadata.clone())
     }
 }
 
@@ -284,12 +298,30 @@ async fn static_routes_return_mime_security_headers_and_safe_dom() {
             assert!(text.contains("data-brawler-id"));
             assert!(text.contains("brawler-avatar-img"));
             assert!(text.contains("failedIconIds"));
+            assert!(text.contains("/api/v1/brawlers/metadata"));
+            assert!(text.contains("brawler-subtitle"));
+            let start = text
+                .find("function createBrawlerIdentity")
+                .expect("createBrawlerIdentity definition");
+            let end = text[start..]
+                .find("\nfunction ")
+                .map(|offset| start + offset)
+                .unwrap_or(text.len());
+            let identity_fn = &text[start..end];
+            assert!(!identity_fn.contains("Unrated"));
+            assert!(!identity_fn.contains("innerHTML"));
+            assert!(!identity_fn.contains("style="));
+            assert!(identity_fn.contains("brawler-subtitle"));
         }
         if uri == "/styles.css" {
             assert!(text.contains(".brawler-avatar"));
             assert!(text.contains(".brawler-avatar-img"));
             assert!(text.contains("object-fit: cover;"));
             assert!(text.contains("overflow: hidden;"));
+            assert!(text.contains(".brawler-text"));
+            assert!(text.contains("gap: 1px;"));
+            assert!(text.contains(".brawler-subtitle"));
+            assert!(text.contains("font-size: 0.72rem;"));
         }
     }
 }
@@ -527,6 +559,73 @@ async fn forty_brawler_icons_bypass_supercell_rate_limit() {
     }
     assert_eq!(icon_source.url_map_calls.load(Ordering::SeqCst), 1);
     assert_eq!(icon_source.icon_calls.load(Ordering::SeqCst), 40);
+}
+
+#[tokio::test]
+async fn brawler_metadata_serves_cached_map_with_headers_and_no_rate_limit() {
+    let mut metadata = BTreeMap::new();
+    metadata.insert(
+        16_000_000_u64,
+        BrawlerMetadataDto {
+            id: 16_000_000,
+            name: "Shelly".to_string(),
+            brawler_class: Some("Damage Dealer".to_string()),
+            rarity: Some("Starting Brawler".to_string()),
+            rarity_color: Some("#b9eaff".to_string()),
+        },
+    );
+    let icon_source = Arc::new(FakeIconSource::new(HashMap::new()).with_metadata(metadata));
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(
+        test_state_with_icons(fake, Arc::clone(&icon_source)),
+        &[],
+        true,
+    );
+
+    let first = router
+        .clone()
+        .oneshot(request(Method::GET, "/api/v1/brawlers/metadata"))
+        .await
+        .expect("first metadata response");
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(
+        first
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok()),
+        Some("public, max-age=86400")
+    );
+    assert_eq!(
+        first
+            .headers()
+            .get("content-security-policy")
+            .and_then(|value| value.to_str().ok()),
+        Some(CONTENT_SECURITY_POLICY)
+    );
+    let first_body = body_bytes(first).await;
+    let json: serde_json::Value = serde_json::from_slice(&first_body).expect("metadata JSON");
+    assert_eq!(json["count"], 1);
+    assert_eq!(json["source"], "brawlapi");
+    let shelly = &json["brawlers"]["16000000"];
+    assert_eq!(shelly["id"], 16_000_000);
+    assert_eq!(shelly["name"], "Shelly");
+    assert_eq!(shelly["class"], "Damage Dealer");
+    assert_eq!(shelly["rarity"], "Starting Brawler");
+    assert_eq!(shelly["rarity_color"], "#b9eaff");
+
+    for _ in 0..39 {
+        let response = router
+            .clone()
+            .oneshot(request(Method::GET, "/api/v1/brawlers/metadata"))
+            .await
+            .expect("cached metadata response");
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    assert_eq!(icon_source.metadata_calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

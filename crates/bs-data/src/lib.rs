@@ -19,8 +19,9 @@ pub use brawl_client::{
     validate_base_url, validate_redirect_url,
 };
 pub use brawlapi_client::{
-    BRAWL_CDN_HOST_ALLOWLIST, BRAWLAPI_HOST_ALLOWLIST, BrawlApiBrawlerDto, BrawlApiClient,
-    BrawlApiClientConfig, MAX_ICON_BYTES, MapModeDescriptor, detect_image_content_type,
+    BRAWL_CDN_HOST_ALLOWLIST, BRAWLAPI_HOST_ALLOWLIST, BrawlApiBrawlerDto, BrawlApiClassDto,
+    BrawlApiClient, BrawlApiClientConfig, BrawlApiRarityDto, BrawlerMetadataDto, MAX_ICON_BYTES,
+    MapModeDescriptor, detect_image_content_type, extract_brawler_metadata_map,
     parse_brawlapi_brawlers_json, parse_brawlapi_maps_json, select_brawler_icon_url,
     validate_icon_redirect_url, validate_icon_url,
 };
