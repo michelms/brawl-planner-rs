@@ -1,18 +1,27 @@
+#[cfg(feature = "native")]
 use std::fs::{self, OpenOptions};
+#[cfg(feature = "native")]
 use std::io::Write;
+#[cfg(feature = "native")]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "native")]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(feature = "native")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "native")]
 use serde::de::DeserializeOwned;
+#[cfg(feature = "native")]
 use serde::{Deserialize, Serialize};
 
 use crate::error::DataError;
 
+#[cfg(feature = "native")]
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Current Unix epoch time in seconds, saturating to `0` if the clock is before
 /// the Unix epoch.
+#[cfg(feature = "native")]
 pub fn current_epoch_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -45,6 +54,7 @@ pub fn validate_cache_key(key: &str) -> Result<(), DataError> {
     Ok(())
 }
 
+#[cfg(feature = "native")]
 #[derive(Debug, Serialize, Deserialize)]
 struct CacheEnvelope<T> {
     cached_at_epoch_secs: u64,
@@ -52,17 +62,20 @@ struct CacheEnvelope<T> {
 }
 
 /// Atomic JSON file cache rooted at a configurable directory.
+#[cfg(feature = "native")]
 #[derive(Debug, Clone)]
 pub struct DiskCache {
     dir: PathBuf,
 }
 
+#[cfg(feature = "native")]
 impl Default for DiskCache {
     fn default() -> Self {
         Self::new(".cache")
     }
 }
 
+#[cfg(feature = "native")]
 impl DiskCache {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
@@ -206,6 +219,27 @@ impl DiskCache {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_cache_key_accepts_safe_and_rejects_unsafe_keys() {
+        for good_key in ["player_ABC-123", "events_active", "a9"] {
+            assert!(
+                validate_cache_key(good_key).is_ok(),
+                "expected good key to pass: {good_key:?}"
+            );
+        }
+        for bad_key in ["../x", "a/b", "a\\b", ".hidden", "", "a.b", "a b"] {
+            assert!(
+                validate_cache_key(bad_key).is_err(),
+                "expected bad key to fail: {bad_key:?}"
+            );
+        }
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod native_tests {
     use std::path::Path;
 
     use serde::{Deserialize, Serialize};

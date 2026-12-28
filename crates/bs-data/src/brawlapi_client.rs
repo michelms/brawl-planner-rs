@@ -1,12 +1,19 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+#[cfg(feature = "native")]
+use std::collections::HashMap;
+#[cfg(feature = "native")]
 use std::fmt;
+#[cfg(feature = "native")]
 use std::path::PathBuf;
+#[cfg(feature = "native")]
 use std::time::Duration;
 
-use reqwest::Url;
+#[cfg(feature = "native")]
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
+use url::Url;
 
+#[cfg(feature = "native")]
 use crate::cache::{DiskCache, current_epoch_secs};
 use crate::error::DataError;
 
@@ -19,15 +26,25 @@ pub const BRAWL_CDN_HOST_ALLOWLIST: [&str; 1] = ["cdn.brawlify.com"];
 /// Maximum accepted icon payload size (512 KiB).
 pub const MAX_ICON_BYTES: usize = 512 * 1024;
 
+#[cfg(feature = "native")]
 const MAPS_CACHE_KEY: &str = "brawlapi_maps";
+#[cfg(feature = "native")]
 const BRAWLERS_CACHE_KEY: &str = "brawlapi_brawlers";
+#[cfg(feature = "native")]
 const BRAWLER_ICON_URLS_CACHE_KEY: &str = "brawlapi_brawler_icon_urls";
+#[cfg(feature = "native")]
 const ICON_URLS_CACHE_TTL_SECS: u64 = 86_400;
+#[cfg(feature = "native")]
 const CONNECT_TIMEOUT_SECS: u64 = 10;
+#[cfg(feature = "native")]
 const REQUEST_TIMEOUT_SECS: u64 = 15;
+#[cfg(feature = "native")]
 const OUTER_TIMEOUT_SECS: u64 = 20;
+#[cfg(feature = "native")]
 const CDN_CONNECT_TIMEOUT_SECS: u64 = 5;
+#[cfg(feature = "native")]
 const CDN_REQUEST_TIMEOUT_SECS: u64 = 10;
+#[cfg(feature = "native")]
 const MAX_REDIRECT_HOPS: usize = 5;
 
 /// Minimal normalized map/mode descriptor for optional hydration.
@@ -166,7 +183,8 @@ pub fn validate_icon_redirect_url(url: &Url) -> Result<(), DataError> {
     validate_cdn_url(url)
 }
 
-fn build_endpoint_url(base_url: &str, endpoint: &str) -> Result<String, DataError> {
+/// Build `<base_url>/<endpoint>` after validating the BrawlAPI base URL allowlist.
+pub fn build_endpoint_url(base_url: &str, endpoint: &str) -> Result<String, DataError> {
     let base = validate_base_url(base_url)?;
     let trimmed_base = base.as_str().trim_end_matches('/');
     let trimmed_endpoint = endpoint.trim_start_matches('/');
@@ -431,6 +449,7 @@ pub fn parse_brawlapi_maps_json(bytes: &[u8]) -> Result<Vec<MapModeDescriptor>, 
         .collect())
 }
 
+#[cfg(feature = "native")]
 fn sanitize_reqwest_error(err: &reqwest::Error) -> String {
     if err.is_timeout() {
         "request timed out".to_string()
@@ -446,6 +465,7 @@ fn sanitize_reqwest_error(err: &reqwest::Error) -> String {
 }
 
 /// Configuration for [`BrawlApiClient`].
+#[cfg(feature = "native")]
 #[derive(Debug, Clone)]
 pub struct BrawlApiClientConfig {
     pub base_url: String,
@@ -453,6 +473,7 @@ pub struct BrawlApiClientConfig {
     pub static_ttl_secs: u64,
 }
 
+#[cfg(feature = "native")]
 impl Default for BrawlApiClientConfig {
     fn default() -> Self {
         Self {
@@ -464,6 +485,7 @@ impl Default for BrawlApiClientConfig {
 }
 
 /// Optional BrawlAPI client for map/brawler metadata hydration.
+#[cfg(feature = "native")]
 #[derive(Clone)]
 pub struct BrawlApiClient {
     config: BrawlApiClientConfig,
@@ -472,6 +494,7 @@ pub struct BrawlApiClient {
     cache: DiskCache,
 }
 
+#[cfg(feature = "native")]
 impl fmt::Debug for BrawlApiClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BrawlApiClient")
@@ -480,6 +503,7 @@ impl fmt::Debug for BrawlApiClient {
     }
 }
 
+#[cfg(feature = "native")]
 impl BrawlApiClient {
     pub fn new(config: BrawlApiClientConfig) -> Result<Self, DataError> {
         validate_base_url(&config.base_url)?;

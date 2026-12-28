@@ -1,12 +1,17 @@
+#[cfg(feature = "native")]
 use std::fmt;
+#[cfg(feature = "native")]
 use std::path::PathBuf;
+#[cfg(feature = "native")]
 use std::time::Duration;
 
-use reqwest::Url;
+#[cfg(feature = "native")]
 use reqwest::redirect::Policy;
+use url::Url;
 
 use bs_core::PlayerProfile;
 
+#[cfg(feature = "native")]
 use crate::cache::{DiskCache, current_epoch_secs};
 use crate::dto::{BrawlerInfoDto, BrawlersListDto, EventRotationItemDto, PlayerDto};
 use crate::error::DataError;
@@ -14,13 +19,20 @@ use crate::error::DataError;
 /// Hosts allowed for the official Brawl Stars API and its proxy.
 pub const BRAWL_HOST_ALLOWLIST: [&str; 2] = ["api.brawlstars.com", "bsproxy.royaleapi.dev"];
 
+#[cfg(feature = "native")]
 const CONNECT_TIMEOUT_SECS: u64 = 10;
+#[cfg(feature = "native")]
 const REQUEST_TIMEOUT_SECS: u64 = 15;
+#[cfg(feature = "native")]
 const OUTER_TIMEOUT_SECS: u64 = 20;
+#[cfg(feature = "native")]
 const MAX_REDIRECT_HOPS: usize = 5;
 
+#[cfg(feature = "native")]
 const PLAYER_CACHE_PREFIX: &str = "brawl_player_";
+#[cfg(feature = "native")]
 const BRAWLERS_CACHE_KEY: &str = "brawl_brawlers";
+#[cfg(feature = "native")]
 const EVENT_ROTATION_CACHE_KEY: &str = "brawl_event_rotation";
 
 fn validate_allowed_url(
@@ -97,7 +109,8 @@ pub fn build_player_url(base_url: &str, raw_tag: &str) -> Result<String, DataErr
     Ok(format!("{trimmed_base}/players/{encoded}"))
 }
 
-fn build_endpoint_url(base_url: &str, endpoint: &str) -> Result<String, DataError> {
+/// Build `<base_url>/<endpoint>` after validating the base URL allowlist.
+pub fn build_endpoint_url(base_url: &str, endpoint: &str) -> Result<String, DataError> {
     let base = validate_base_url(base_url)?;
     let trimmed_base = base.as_str().trim_end_matches('/');
     let trimmed_endpoint = endpoint.trim_start_matches('/');
@@ -193,13 +206,20 @@ pub fn parse_events_rotation_json(bytes: &[u8]) -> Result<Vec<EventRotationItemD
     })
 }
 
+/// Parse a `Retry-After` header value as whole seconds.
+pub fn parse_retry_after_secs(raw: &str) -> Option<u64> {
+    raw.trim().parse::<u64>().ok()
+}
+
+#[cfg(feature = "native")]
 fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     headers
         .get(reqwest::header::RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<u64>().ok())
+        .and_then(parse_retry_after_secs)
 }
 
+#[cfg(feature = "native")]
 fn sanitize_reqwest_error(err: &reqwest::Error) -> String {
     if err.is_timeout() {
         "request timed out".to_string()
@@ -215,6 +235,7 @@ fn sanitize_reqwest_error(err: &reqwest::Error) -> String {
 }
 
 /// Configuration for [`BrawlClient`].
+#[cfg(feature = "native")]
 #[derive(Clone)]
 pub struct BrawlClientConfig {
     pub base_url: String,
@@ -224,6 +245,7 @@ pub struct BrawlClientConfig {
     pub static_ttl_secs: u64,
 }
 
+#[cfg(feature = "native")]
 impl fmt::Debug for BrawlClientConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BrawlClientConfig")
@@ -236,6 +258,7 @@ impl fmt::Debug for BrawlClientConfig {
     }
 }
 
+#[cfg(feature = "native")]
 impl Default for BrawlClientConfig {
     fn default() -> Self {
         Self {
@@ -249,6 +272,7 @@ impl Default for BrawlClientConfig {
 }
 
 /// Async Brawl Stars API client with host allowlisting and disk caching.
+#[cfg(feature = "native")]
 #[derive(Clone)]
 pub struct BrawlClient {
     config: BrawlClientConfig,
@@ -256,6 +280,7 @@ pub struct BrawlClient {
     cache: DiskCache,
 }
 
+#[cfg(feature = "native")]
 impl fmt::Debug for BrawlClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BrawlClient")
@@ -264,6 +289,7 @@ impl fmt::Debug for BrawlClient {
     }
 }
 
+#[cfg(feature = "native")]
 impl BrawlClient {
     pub fn new(config: BrawlClientConfig) -> Result<Self, DataError> {
         validate_base_url(&config.base_url)?;
@@ -698,6 +724,37 @@ mod tests {
             other => panic!("expected InvalidCredentials, got {other:?}"),
         }
     }
+
+    #[test]
+    fn parse_retry_after_secs_trims_and_parses_whole_seconds() {
+        assert_eq!(parse_retry_after_secs("42"), Some(42));
+        assert_eq!(parse_retry_after_secs(" 120 \t"), Some(120));
+        assert_eq!(parse_retry_after_secs(""), None);
+        assert_eq!(
+            parse_retry_after_secs("Wed, 21 Oct 2015 07:28:00 GMT"),
+            None
+        );
+        assert_eq!(parse_retry_after_secs("-1"), None);
+    }
+
+    #[test]
+    fn build_endpoint_url_joins_and_validates_base() {
+        assert_eq!(
+            build_endpoint_url("https://api.brawlstars.com/v1/", "/brawlers").expect("endpoint"),
+            "https://api.brawlstars.com/v1/brawlers"
+        );
+        assert!(matches!(
+            build_endpoint_url("https://example.com/v1", "brawlers"),
+            Err(DataError::DisallowedHost { .. })
+        ));
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod native_tests {
+    use std::path::PathBuf;
+
+    use super::*;
 
     #[test]
     fn debug_redacts_api_key_canary() {
