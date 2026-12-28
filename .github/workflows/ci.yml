@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust-ci:
+    name: Rust CI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace
+
+      - name: Check portable bs-data for wasm32
+        run: cargo check -p bs-data --no-default-features --target wasm32-unknown-unknown
+
+      - name: Test portable bs-data
+        run: cargo test -p bs-data --no-default-features
+
+      - name: Verify bs-core purity
+        run: |
+          tree="$(cargo tree -p bs-core --edges normal --depth 1 --color never)"
+          echo "$tree"
+          deps="$(printf '%s\n' "$tree" | tail -n +2)"
+          if printf '%s\n' "$deps" | grep -Eqv '^[├└]── (serde|thiserror) '; then
+            echo "bs-core has unexpected direct dependencies"
+            exit 1
+          fi
+          count="$(printf '%s\n' "$deps" | grep -Ec '^[├└]── (serde|thiserror) ' || true)"
+          if [ "$count" -ne 2 ]; then
+            echo "bs-core must depend on exactly serde and thiserror (found $count)"
+            exit 1
+          fi
+
+      - name: Verify portable bs-data excludes reqwest and tokio
+        run: |
+          tree="$(cargo tree -p bs-data --no-default-features --edges normal --depth 1 --color never)"
+          echo "$tree"
+          if printf '%s\n' "$tree" | grep -Eq '(reqwest|tokio)'; then
+            echo "bs-data portable mode pulled reqwest or tokio"
+            exit 1
+          fi
+
+      - name: Check for unsafe DOM sinks
+        run: |
+          if grep -rnE "innerHTML|outerHTML|insertAdjacentHTML|document\.write" crates/bs-api/src/web crates/bs-worker/public; then
+            echo "DOM sink pattern found in web assets"
+            exit 1
+          fi
+
+      - name: Check static asset drift
+        run: diff -rq -x _headers crates/bs-api/src/web crates/bs-worker/public
