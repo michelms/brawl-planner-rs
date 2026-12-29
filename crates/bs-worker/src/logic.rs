@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bs_core::{
-    CoreError, MapRecommendation, MetaCatalog, PlayerProfile, UpgradeConfig, UpgradeRecommendation,
-    normalize_player_tag,
+    CoreError, MapPool, MapRecommendation, MetaCatalog, ModeRankedSummary, PlayerProfile,
+    UpgradeConfig, UpgradeRecommendation, normalize_player_tag,
 };
 use bs_data::{
     BrawlApiBrawlerDto, BrawlerMetadataDto, DataError, EventRotationItemDto, GroupedEventDto,
@@ -382,6 +382,7 @@ pub struct MapsQuery {
     pub mode: Option<String>,
     pub top: Option<usize>,
     pub active_only: Option<bool>,
+    pub pool: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -389,6 +390,17 @@ pub struct ResolvedMapsQuery {
     pub mode_filter: Option<String>,
     pub top: usize,
     pub active_only: bool,
+    pub pool: MapPool,
+}
+
+fn parse_pool(raw: Option<&str>) -> Result<MapPool, ApiError> {
+    match raw {
+        None | Some("all") => Ok(MapPool::All),
+        Some("ranked") => Ok(MapPool::Ranked),
+        Some(_) => Err(ApiError::BadRequest(
+            "pool must be 'all' or 'ranked'".to_string(),
+        )),
+    }
 }
 
 pub fn parse_maps_query(raw_query: &str) -> Result<MapsQuery, ApiError> {
@@ -398,6 +410,7 @@ pub fn parse_maps_query(raw_query: &str) -> Result<MapsQuery, ApiError> {
             "mode" => set_query_field(&mut query.mode, value)?,
             "top" => set_query_field(&mut query.top, parse_usize_value(&value)?)?,
             "active_only" => set_query_field(&mut query.active_only, parse_bool_value(&value)?)?,
+            "pool" => set_query_field(&mut query.pool, value)?,
             _ => {}
         }
     }
@@ -412,6 +425,7 @@ impl MapsQuery {
                 "top must be between 1 and 10".to_string(),
             ));
         }
+        let pool = parse_pool(self.pool.as_deref())?;
 
         let mode_filter = self
             .mode
@@ -424,6 +438,7 @@ impl MapsQuery {
             mode_filter,
             top,
             active_only: self.active_only.unwrap_or(false),
+            pool,
         })
     }
 }
@@ -440,6 +455,8 @@ pub struct HealthResponse {
     pub service: &'static str,
     pub meta_brawler_count: usize,
     pub meta_map_count: usize,
+    pub ranked_season: Option<u32>,
+    pub ranked_map_count: usize,
     pub player_cache_ttl_secs: u64,
     pub events_cache_ttl_secs: u64,
     pub disclaimer: &'static str,
@@ -452,6 +469,8 @@ impl HealthResponse {
             service: "brawl-planner-rs",
             meta_brawler_count: meta.brawlers.len(),
             meta_map_count: meta.maps.len(),
+            ranked_season: meta.ranked_season,
+            ranked_map_count: meta.maps.iter().filter(|map| map.in_ranked).count(),
             player_cache_ttl_secs: PLAYER_CACHE_TTL_SECS,
             events_cache_ttl_secs: EVENTS_CACHE_TTL_SECS,
             disclaimer: DISCLAIMER,
@@ -628,6 +647,9 @@ pub struct MapsResponse {
     pub player: PlayerProfile,
     pub active_only: bool,
     pub mode_filter: Option<String>,
+    pub pool: MapPool,
+    pub ranked_season: Option<u32>,
+    pub mode_summaries: Vec<ModeRankedSummary>,
     pub maps: Vec<MapRecommendation>,
     pub disclaimer: &'static str,
 }
@@ -642,6 +664,7 @@ pub fn compute_maps(
         mode_filter,
         top,
         active_only,
+        pool,
     } = query;
     let mut selected_maps = meta.maps.clone();
 
@@ -664,22 +687,32 @@ pub fn compute_maps(
         });
     }
 
-    if let Some(mode) = &mode_filter {
-        selected_maps.retain(|map| map.mode.eq_ignore_ascii_case(mode));
-    }
-
     let filtered_meta = MetaCatalog {
-        ranked_season: None,
+        ranked_season: meta.ranked_season,
         brawlers: meta.brawlers.clone(),
         maps: selected_maps,
     };
-    let maps = bs_core::recommend_by_map_mode(&player, &filtered_meta, top)
-        .map_err(ApiError::from_core)?;
+    let maps = bs_core::recommend_by_map_mode_with_pool(
+        &player,
+        &filtered_meta,
+        mode_filter.as_deref(),
+        top,
+        pool,
+    )
+    .map_err(ApiError::from_core)?;
+    let mut mode_summaries =
+        bs_core::summarize_modes(&player, &filtered_meta, pool, 5).map_err(ApiError::from_core)?;
+    if let Some(mode) = &mode_filter {
+        mode_summaries.retain(|summary| summary.mode.eq_ignore_ascii_case(mode));
+    }
 
     Ok(MapsResponse {
         player,
         active_only,
         mode_filter,
+        pool,
+        ranked_season: meta.ranked_season,
+        mode_summaries,
         maps,
         disclaimer: DISCLAIMER,
     })
@@ -843,20 +876,31 @@ mod tests {
         assert_eq!(resolved.top, 3);
         assert!(!resolved.active_only);
         assert_eq!(resolved.mode_filter, None);
+        assert_eq!(resolved.pool, MapPool::All);
 
-        let resolved = parse_maps_query("mode=%20gemGrab%20&top=10&active_only=true")
+        let resolved = parse_maps_query("mode=%20gemGrab%20&top=10&active_only=true&pool=ranked")
             .expect("valid query")
             .resolve()
             .expect("resolve");
         assert_eq!(resolved.mode_filter.as_deref(), Some("gemGrab"));
         assert_eq!(resolved.top, 10);
         assert!(resolved.active_only);
+        assert_eq!(resolved.pool, MapPool::Ranked);
+
+        let resolved = parse_maps_query("pool=all")
+            .expect("valid query")
+            .resolve()
+            .expect("resolve");
+        assert_eq!(resolved.pool, MapPool::All);
 
         for (query, expected) in [
             ("top=0", "top must be between 1 and 10"),
             ("top=11", "top must be between 1 and 10"),
             ("top=x", "invalid query parameters"),
             ("active_only=1", "invalid query parameters"),
+            ("pool=invalid", "pool must be 'all' or 'ranked'"),
+            ("pool=Ranked", "pool must be 'all' or 'ranked'"),
+            ("pool=all&pool=ranked", "invalid query parameters"),
         ] {
             let error = parse_maps_query(query)
                 .and_then(MapsQuery::resolve)
@@ -1017,6 +1061,8 @@ mod tests {
         assert_eq!(health.service, "brawl-planner-rs");
         assert_eq!(health.meta_brawler_count, 1);
         assert_eq!(health.meta_map_count, 1);
+        assert_eq!(health.ranked_season, None);
+        assert_eq!(health.ranked_map_count, 0);
         assert_eq!(health.player_cache_ttl_secs, 180);
         assert_eq!(health.events_cache_ttl_secs, 300);
 
@@ -1114,5 +1160,209 @@ mod tests {
             .expect("resolve");
         let maps = compute_maps(&meta, sample_player(), query, Some(&[])).expect("maps");
         assert!(maps.maps.is_empty());
+    }
+
+    fn ranked_meta() -> MetaCatalog {
+        use bs_core::MapModeMeta;
+
+        MetaCatalog {
+            ranked_season: Some(52),
+            brawlers: vec![
+                BrawlerMeta {
+                    name: "Spike".to_string(),
+                    tier: MetaTier::S,
+                    score: 0.95,
+                    rated: true,
+                },
+                BrawlerMeta {
+                    name: "Shelly".to_string(),
+                    tier: MetaTier::A,
+                    score: 0.80,
+                    rated: true,
+                },
+                BrawlerMeta {
+                    name: "Unowned".to_string(),
+                    tier: MetaTier::B,
+                    score: 0.60,
+                    rated: true,
+                },
+            ],
+            maps: vec![
+                MapModeMeta {
+                    in_ranked: true,
+                    map_name: "Hard Rock Mine".to_string(),
+                    mode: "gemGrab".to_string(),
+                    picks: vec![
+                        MapPickScore {
+                            brawler_name: "Spike".to_string(),
+                            score: 0.80,
+                        },
+                        MapPickScore {
+                            brawler_name: "Shelly".to_string(),
+                            score: 0.96,
+                        },
+                        MapPickScore {
+                            brawler_name: "Unowned".to_string(),
+                            score: 0.99,
+                        },
+                    ],
+                },
+                MapModeMeta {
+                    in_ranked: false,
+                    map_name: "Goldarm Gulch".to_string(),
+                    mode: "bounty".to_string(),
+                    picks: vec![MapPickScore {
+                        brawler_name: "Spike".to_string(),
+                        score: 0.90,
+                    }],
+                },
+            ],
+        }
+    }
+
+    fn ranked_player() -> PlayerProfile {
+        use bs_core::BuffieState;
+
+        PlayerProfile {
+            player_tag: "2PP0".to_string(),
+            name: "RankedTester".to_string(),
+            brawlers: vec![
+                AccountBrawler {
+                    name: "Spike".to_string(),
+                    id: 11,
+                    power_level: 11,
+                    owned_gadget: true,
+                    owned_star_power: true,
+                    owned_gears: 2,
+                    owned_hypercharge: true,
+                    buffies: BuffieState::new(3),
+                },
+                AccountBrawler {
+                    name: "Shelly".to_string(),
+                    id: 10,
+                    power_level: 6,
+                    owned_gadget: false,
+                    owned_star_power: false,
+                    owned_gears: 0,
+                    owned_hypercharge: false,
+                    buffies: BuffieState::default(),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn health_exposes_ranked_season_and_ranked_map_count() {
+        let meta = ranked_meta();
+        let health = HealthResponse::from_meta(&meta);
+        assert_eq!(health.ranked_season, Some(52));
+        assert_eq!(health.ranked_map_count, 1);
+        let json = serde_json::to_value(&health).expect("serialize health");
+        assert_eq!(json["ranked_season"], 52);
+        assert_eq!(json["ranked_map_count"], 1);
+        assert_eq!(json["meta_map_count"], 2);
+    }
+
+    #[test]
+    fn maps_pool_all_and_ranked_include_summaries_and_warnings() {
+        let meta = ranked_meta();
+        let player = ranked_player();
+
+        let all_query = parse_maps_query("")
+            .expect("query")
+            .resolve()
+            .expect("resolve");
+        assert_eq!(all_query.pool, MapPool::All);
+        let all_maps = compute_maps(&meta, player.clone(), all_query, None).expect("all maps");
+        assert_eq!(all_maps.pool, MapPool::All);
+        assert_eq!(all_maps.ranked_season, Some(52));
+        assert_eq!(all_maps.maps.len(), 2);
+        assert!(
+            all_maps
+                .maps
+                .iter()
+                .any(|map| map.map_name == "Goldarm Gulch")
+        );
+        assert_eq!(all_maps.mode_summaries.len(), 2);
+
+        let ranked_query = parse_maps_query("pool=ranked")
+            .expect("query")
+            .resolve()
+            .expect("resolve");
+        let ranked = compute_maps(&meta, player, ranked_query, None).expect("ranked maps");
+        assert_eq!(ranked.pool, MapPool::Ranked);
+        assert_eq!(ranked.ranked_season, Some(52));
+        assert_eq!(ranked.maps.len(), 1);
+        assert_eq!(ranked.mode_summaries.len(), 1);
+        assert_eq!(ranked.mode_summaries[0].mode, "gemGrab");
+        assert_eq!(ranked.mode_summaries[0].map_count, 1);
+
+        let map = &ranked.maps[0];
+        assert_eq!(map.map_name, "Hard Rock Mine");
+        assert!(map.in_ranked);
+        assert_eq!(map.picks.len(), 1);
+        assert_eq!(map.picks[0].brawler_name, "Spike");
+        assert_eq!(map.picks[0].my_tier, MetaTier::S);
+        assert_eq!(map.underleveled_warnings.len(), 1);
+        assert_eq!(map.underleveled_warnings[0].brawler_name, "Shelly");
+        assert!(map.underleveled_warnings[0].ranked_ineligible);
+        assert_eq!(map.unowned_top_picks.len(), 1);
+        assert_eq!(map.unowned_top_picks[0].brawler_name, "Unowned");
+
+        let json = serde_json::to_value(&ranked).expect("serialize ranked maps");
+        assert_eq!(json["pool"], "ranked");
+        assert_eq!(json["ranked_season"], 52);
+        assert_eq!(json["mode_summaries"][0]["mode"], "gemGrab");
+        assert_eq!(
+            json["mode_summaries"][0]["top_picks"][0]["brawler_name"],
+            "Unowned"
+        );
+        assert_eq!(json["maps"][0]["in_ranked"], true);
+        assert_eq!(json["maps"][0]["picks"][0]["my_tier"], "S");
+        assert_eq!(
+            json["maps"][0]["underleveled_warnings"][0]["brawler_name"],
+            "Shelly"
+        );
+        assert_eq!(
+            json["maps"][0]["underleveled_warnings"][0]["ranked_ineligible"],
+            true
+        );
+        assert_eq!(
+            json["maps"][0]["unowned_top_picks"][0]["brawler_name"],
+            "Unowned"
+        );
+    }
+
+    #[test]
+    fn invalid_pool_maps_query_returns_sanitized_400_error() {
+        let error = parse_maps_query("pool=invalid")
+            .and_then(MapsQuery::resolve)
+            .expect_err("invalid pool must be rejected");
+        let parts = error.parts();
+        assert_eq!(parts.status, 400);
+        assert_eq!(parts.code, "bad_request");
+        assert_eq!(parts.message, "pool must be 'all' or 'ranked'");
+        let body = ErrorBody {
+            error: parts.message,
+            code: parts.code,
+        };
+        let json = serde_json::to_value(&body).expect("serialize error body");
+        assert_eq!(json["error"], "pool must be 'all' or 'ranked'");
+        assert_eq!(json["code"], "bad_request");
+        assert!(!json.to_string().contains("invalid"));
+    }
+
+    #[test]
+    fn mode_summaries_respect_mode_filter_and_case() {
+        let meta = ranked_meta();
+        let query = parse_maps_query("pool=all&mode=BOUNTY")
+            .expect("query")
+            .resolve()
+            .expect("resolve");
+        let response = compute_maps(&meta, ranked_player(), query, None).expect("maps");
+        assert_eq!(response.maps.len(), 1);
+        assert_eq!(response.maps[0].map_name, "Goldarm Gulch");
+        assert_eq!(response.mode_summaries.len(), 1);
+        assert_eq!(response.mode_summaries[0].mode, "bounty");
     }
 }

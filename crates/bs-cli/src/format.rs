@@ -1,6 +1,6 @@
 //! Pure output renderers for table, JSON, and Markdown formats.
 
-use bs_core::{MapRecommendation, UpgradeRecommendation};
+use bs_core::{MapPool, MapRecommendation, ModeRankedSummary, UpgradeRecommendation};
 use clap::ValueEnum;
 use serde::Serialize;
 
@@ -54,6 +54,8 @@ pub struct MapsReport {
     pub meta_path: String,
     pub active_only: bool,
     pub mode_filter: Option<String>,
+    pub pool: MapPool,
+    pub mode_summaries: Vec<ModeRankedSummary>,
     pub maps: Vec<MapReportEntry>,
 }
 
@@ -437,6 +439,13 @@ pub fn render_maps(report: &MapsReport, format: OutputFormat) -> String {
     }
 }
 
+fn pool_label(pool: MapPool) -> &'static str {
+    match pool {
+        MapPool::All => "all",
+        MapPool::Ranked => "ranked",
+    }
+}
+
 fn maps_filter_labels(report: &MapsReport) -> (String, String) {
     let active = if report.active_only { "yes" } else { "no" };
     let mode = report
@@ -456,6 +465,7 @@ fn map_rows(entry: &MapReportEntry) -> Vec<Vec<String>> {
             vec![
                 (index + 1).to_string(),
                 pick.brawler_name.clone(),
+                format!("{:?}", pick.my_tier),
                 pick.power_level.to_string(),
                 format!("{:.3}", pick.fit_score),
                 format!("{:.3}", pick.readiness),
@@ -469,6 +479,7 @@ fn map_rows(entry: &MapReportEntry) -> Vec<Vec<String>> {
         rows.push(vec![
             "-".to_string(),
             target.brawler_name.clone(),
+            format!("{:?}", target.my_tier),
             target.power_level.to_string(),
             format!("{:.3}", target.fit_score),
             format!("{:.3}", target.readiness),
@@ -489,7 +500,10 @@ fn render_maps_table(report: &MapsReport) -> String {
         report.player_tag
     ));
     out.push_str(&format!("Meta: {}\n", single_line(&report.meta_path)));
-    out.push_str(&format!("Filters: active_only={active}, mode={mode}\n\n"));
+    out.push_str(&format!(
+        "Filters: active_only={active}, mode={mode}, pool={}\n\n",
+        pool_label(report.pool)
+    ));
 
     if report.maps.is_empty() {
         out.push_str("No map recommendations match the current filters or catalog.\n");
@@ -499,6 +513,7 @@ fn render_maps_table(report: &MapsReport) -> String {
     let headers = [
         "#",
         "Brawler",
+        "My Tier",
         "Power",
         "Fit",
         "Readiness",
@@ -507,6 +522,7 @@ fn render_maps_table(report: &MapsReport) -> String {
     ];
     let aligns = [
         Align::Right,
+        Align::Left,
         Align::Left,
         Align::Right,
         Align::Right,
@@ -529,6 +545,12 @@ fn render_maps_table(report: &MapsReport) -> String {
         } else {
             out.push_str(&render_table(&headers, &rows, &aligns));
         }
+        for warning in &recommendation.underleveled_warnings {
+            out.push_str(&format!(
+                "  Underleveled top pick: {}\n",
+                single_line(&warning.message)
+            ));
+        }
         out.push('\n');
     }
 
@@ -546,7 +568,8 @@ fn render_maps_md(report: &MapsReport) -> String {
     ));
     out.push_str(&format!("- **Meta:** `{}`\n", report.meta_path));
     out.push_str(&format!("- **Active only:** {active}\n"));
-    out.push_str(&format!("- **Mode filter:** {mode}\n\n"));
+    out.push_str(&format!("- **Mode filter:** {mode}\n"));
+    out.push_str(&format!("- **Pool:** {}\n\n", pool_label(report.pool)));
 
     if report.maps.is_empty() {
         out.push_str(&md_message_table(
@@ -558,6 +581,7 @@ fn render_maps_md(report: &MapsReport) -> String {
     let headers = [
         "#",
         "Brawler",
+        "My Tier",
         "Power",
         "Fit",
         "Readiness",
@@ -566,6 +590,7 @@ fn render_maps_md(report: &MapsReport) -> String {
     ];
     let aligns = [
         Align::Right,
+        Align::Left,
         Align::Left,
         Align::Right,
         Align::Right,
@@ -587,6 +612,15 @@ fn render_maps_md(report: &MapsReport) -> String {
             out.push_str("_No owned meta picks for this map._\n\n");
         } else {
             out.push_str(&md_table(&headers, &rows, &aligns));
+            out.push('\n');
+        }
+        for warning in &recommendation.underleveled_warnings {
+            out.push_str(&format!(
+                "- **Underleveled top pick:** {}\n",
+                single_line(&warning.message)
+            ));
+        }
+        if !recommendation.underleveled_warnings.is_empty() {
             out.push('\n');
         }
     }
@@ -741,6 +775,8 @@ mod tests {
             meta_path: "content/meta.toml".to_string(),
             active_only: false,
             mode_filter: Some("gemGrab".to_string()),
+            pool: MapPool::Ranked,
+            mode_summaries: Vec::new(),
             maps: vec![MapReportEntry {
                 recommendation: MapRecommendation {
                     map_name: "Hard Rock Mine".to_string(),
@@ -834,21 +870,64 @@ mod tests {
 
         let table = render_maps(&report, OutputFormat::Table);
         assert!(table.contains("Fit"));
+        assert!(table.contains("My Tier"));
         assert!(table.contains("Ready"));
         assert!(table.contains("Unlock"));
         assert!(table.contains("[LIVE]"));
+        assert!(table.contains("pool=ranked"));
 
         let json = render_maps(&report, OutputFormat::Json);
         let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert_eq!(parsed["pool"], "ranked");
+        assert_eq!(parsed["mode_summaries"].as_array().map(Vec::len), Some(0));
         assert_eq!(parsed["maps"][0]["map_name"], "Hard Rock Mine");
         assert_eq!(parsed["maps"][0]["active_event"], true);
         assert_eq!(parsed["maps"][0]["picks"][0]["brawler_name"], "Spike");
         assert_eq!(parsed["maps"][0]["picks"][0]["brawler_id"], 42);
+        assert_eq!(parsed["maps"][0]["picks"][0]["my_tier"], "S");
 
         let md = render_maps(&report, OutputFormat::Md);
         assert!(md.contains("## Hard Rock Mine"));
         assert!(md.contains('|'));
+        assert!(md.contains("| My Tier |"));
         assert!(md.contains("Unlock"));
+        assert!(md.contains("- **Pool:** ranked"));
+    }
+
+    #[test]
+    fn renders_ranked_warnings_beneath_map() {
+        let mut report = sample_maps();
+        let recommendation = &mut report.maps[0].recommendation;
+        recommendation.underleveled_warnings = vec![bs_core::UnderleveledWarning {
+            brawler_name: "Sniper".to_string(),
+            meta_tier: MetaTier::S,
+            map_fit_score: 0.95,
+            current_power: 10,
+            current_account_fit: 0.0,
+            potential_account_fit: 0.95,
+            beats_current_best_by: 0.15,
+            ranked_ineligible: true,
+            message: "Sniper is top meta on Hard Rock Mine (95% fit) but Power 10 — upgrade to Power 11 to unlock for Ranked.".to_string(),
+        }];
+
+        let table = render_maps(&report, OutputFormat::Table);
+        assert!(table.contains("Underleveled top pick: Sniper is top meta on Hard Rock Mine"));
+        assert!(table.contains("Power 11 to unlock for Ranked."));
+
+        let md = render_maps(&report, OutputFormat::Md);
+        assert!(md.contains("- **Underleveled top pick:** Sniper is top meta on Hard Rock Mine"));
+        assert!(md.contains("Power 11 to unlock for Ranked."));
+
+        let json = render_maps(&report, OutputFormat::Json);
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert_eq!(
+            parsed["maps"][0]["underleveled_warnings"][0]["brawler_name"],
+            "Sniper"
+        );
+        assert_eq!(
+            parsed["maps"][0]["underleveled_warnings"][0]["ranked_ineligible"],
+            true
+        );
     }
 
     #[test]
