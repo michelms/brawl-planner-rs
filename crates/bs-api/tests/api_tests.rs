@@ -329,6 +329,8 @@ async fn static_routes_return_mime_security_headers_and_safe_dom() {
         }
         if uri == "/" {
             assert!(text.contains("Include Unrated"));
+            assert!(text.contains("Resource Efficiency"));
+            assert!(text.contains("Ranked Efficiency"));
         }
         if uri == "/app.js" {
             assert!(text.contains("createBrawlerIdentity"));
@@ -720,6 +722,17 @@ async fn plan_normalizes_tag_and_serves_second_call_from_cache() {
     let first_body = body_bytes(first).await;
     let first_json: serde_json::Value = serde_json::from_slice(&first_body).expect("plan JSON");
     assert_eq!(first_json["player"]["player_tag"], "GG2UYR2");
+    assert_eq!(first_json["strategy"], "resource_efficiency");
+    assert_eq!(first_json["ranked_summary"]["p11_count"], 1);
+    assert_eq!(first_json["ranked_summary"]["diamond_target"], 12);
+    assert_eq!(first_json["ranked_summary"]["modes_covered"], 0);
+    assert_eq!(first_json["ranked_summary"]["total_ranked_modes"], 0);
+    assert_eq!(
+        first_json["ranked_summary"]["mode_coverage"]
+            .as_array()
+            .map(Vec::len),
+        Some(0)
+    );
     let recommendations = first_json["recommendations"]
         .as_array()
         .expect("recommendations array");
@@ -783,6 +796,116 @@ async fn plan_normalizes_tag_and_serves_second_call_from_cache() {
             .iter()
             .all(|item| item["is_rated"] == true && item["brawler_name"] != "Brock")
     );
+}
+
+#[tokio::test]
+async fn plan_ranked_strategy_returns_ranked_steps_summary_and_reasons() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(
+        test_state_with_catalog(fake.clone(), ranked_api_catalog()),
+        &[],
+        false,
+    );
+    let response = router
+        .oneshot(request(
+            Method::GET,
+            "/api/v1/players/%23GG2UYR2/plan?strategy=ranked_efficiency",
+        ))
+        .await
+        .expect("ranked plan response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_bytes(response).await;
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("ranked plan JSON");
+
+    assert_eq!(json["strategy"], "ranked_efficiency");
+    assert_eq!(json["ranked_summary"]["p11_count"], 1);
+    assert_eq!(json["ranked_summary"]["diamond_target"], 12);
+    assert_eq!(json["ranked_summary"]["modes_covered"], 1);
+    assert_eq!(json["ranked_summary"]["total_ranked_modes"], 1);
+    let coverage = json["ranked_summary"]["mode_coverage"]
+        .as_array()
+        .expect("mode coverage");
+    assert_eq!(coverage.len(), 1);
+    assert_eq!(coverage[0]["mode"], "gemGrab");
+    assert_eq!(coverage[0]["ready_p11_count"], 1);
+    assert_eq!(coverage[0]["total_ranked_maps"], 1);
+
+    let recommendations = json["recommendations"].as_array().expect("recommendations");
+    assert!(!recommendations.is_empty());
+    assert!(
+        recommendations
+            .iter()
+            .all(|item| item["step"] == "RankedReady")
+    );
+    assert!(
+        recommendations
+            .iter()
+            .all(|item| item["reasons"].as_array().is_some_and(|r| !r.is_empty()))
+    );
+    assert!(
+        recommendations
+            .iter()
+            .all(|item| item["ranked_maps_strong"].is_number())
+    );
+    let shelly = recommendations
+        .iter()
+        .find(|item| item["brawler_name"] == "Shelly")
+        .expect("Shelly ranked recommendation");
+    assert_eq!(shelly["step"], "RankedReady");
+    assert_eq!(shelly["target_power"], 11);
+    assert_eq!(shelly["ranked_maps_strong"], 1);
+    let reasons = shelly["reasons"].as_array().expect("Shelly reasons");
+    assert!(reasons.iter().any(|reason| reason == "A-Tier meta"));
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason == "Strong on 1/1 Ranked maps")
+    );
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason == "Includes Hypercharge")
+    );
+}
+
+#[tokio::test]
+async fn invalid_strategy_returns_400_without_touching_upstream() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake.clone()), &[], false);
+    for query in [
+        "strategy=invalid",
+        "strategy=Ranked_Efficiency",
+        "strategy=",
+    ] {
+        let response = router
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                &format!("/api/v1/players/GG2UYR2/plan?{query}"),
+            ))
+            .await
+            .expect("invalid strategy response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "query: {query}");
+        let body = body_bytes(response).await;
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("error JSON");
+        assert_eq!(
+            json["error"],
+            "strategy must be 'resource_efficiency' or 'ranked_efficiency'"
+        );
+        assert_eq!(json["code"], "bad_request");
+        let text = String::from_utf8_lossy(&body);
+        assert!(!text.contains("invalid"));
+    }
+    assert_eq!(fake.player_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(fake.events_calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -1090,6 +1213,12 @@ async fn app_js_contains_no_forbidden_dom_sinks_and_exposes_ranked_ui() {
     assert!(text.contains("pool"));
     assert!(text.contains("P11 Ready"));
     assert!(text.contains("Underleveled Top Pick"));
+    assert!(text.contains("Ranked Readiness"));
+    assert!(text.contains("Ranked Ready (P11)"));
+    assert!(text.contains("resource_efficiency"));
+    assert!(text.contains("ranked_efficiency"));
+    assert!(text.contains("mode-chip"));
+    assert!(text.contains("reason-chip"));
 }
 
 #[tokio::test]

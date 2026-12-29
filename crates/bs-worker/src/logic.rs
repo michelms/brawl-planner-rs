@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bs_core::{
     CoreError, MapPool, MapRecommendation, MetaCatalog, ModeRankedSummary, PlayerProfile,
-    UpgradeConfig, UpgradeRecommendation, normalize_player_tag,
+    RankedReadinessSummary, UpgradeConfig, UpgradeRecommendation, UpgradeStrategy,
+    normalize_player_tag,
 };
 use bs_data::{
     BrawlApiBrawlerDto, BrawlerMetadataDto, DataError, EventRotationItemDto, GroupedEventDto,
@@ -304,6 +305,7 @@ pub struct PlanQuery {
     pub include_buffies: Option<bool>,
     pub include_unrated: Option<bool>,
     pub top: Option<usize>,
+    pub strategy: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -315,6 +317,17 @@ pub struct ResolvedPlanQuery {
     pub include_buffies: bool,
     pub include_unrated: bool,
     pub top: usize,
+    pub strategy: UpgradeStrategy,
+}
+
+fn parse_strategy(raw: Option<&str>) -> Result<UpgradeStrategy, ApiError> {
+    match raw {
+        None | Some("resource_efficiency") => Ok(UpgradeStrategy::ResourceEfficiency),
+        Some("ranked_efficiency") => Ok(UpgradeStrategy::RankedEfficiency),
+        Some(_) => Err(ApiError::BadRequest(
+            "strategy must be 'resource_efficiency' or 'ranked_efficiency'".to_string(),
+        )),
+    }
 }
 
 pub fn parse_plan_query(raw_query: &str) -> Result<PlanQuery, ApiError> {
@@ -332,6 +345,7 @@ pub fn parse_plan_query(raw_query: &str) -> Result<PlanQuery, ApiError> {
                 set_query_field(&mut query.include_unrated, parse_bool_value(&value)?)?
             }
             "top" => set_query_field(&mut query.top, parse_usize_value(&value)?)?,
+            "strategy" => set_query_field(&mut query.strategy, value)?,
             _ => {}
         }
     }
@@ -364,6 +378,7 @@ impl PlanQuery {
                 "top must be between 0 and 250".to_string(),
             ));
         }
+        let strategy = parse_strategy(self.strategy.as_deref())?;
 
         Ok(ResolvedPlanQuery {
             coins: self.coins,
@@ -373,6 +388,7 @@ impl PlanQuery {
             include_buffies: self.include_buffies.unwrap_or(true),
             include_unrated: self.include_unrated.unwrap_or(true),
             top,
+            strategy,
         })
     }
 }
@@ -593,6 +609,8 @@ pub struct PlanResponse {
     pub rated_count: usize,
     pub unrated_count: usize,
     pub total_steps: usize,
+    pub strategy: UpgradeStrategy,
+    pub ranked_summary: RankedReadinessSummary,
     pub recommendations: Vec<UpgradeRecommendation>,
     pub disclaimer: &'static str,
 }
@@ -610,8 +628,9 @@ pub fn compute_plan(
         include_buffies: query.include_buffies,
         include_unrated: query.include_unrated,
         unrated_score: 0.5,
-        strategy: Default::default(),
+        strategy: query.strategy,
     };
+    let ranked_summary = bs_core::ranked_readiness_summary(&player, meta);
     let mut recommendations =
         bs_core::rank_upgrades(&player, meta, &config).map_err(ApiError::from_core)?;
     let total_steps = recommendations.len();
@@ -638,6 +657,8 @@ pub fn compute_plan(
         rated_count,
         unrated_count,
         total_steps,
+        strategy: query.strategy,
+        ranked_summary,
         recommendations,
         disclaimer: DISCLAIMER,
     })
@@ -822,9 +843,10 @@ mod tests {
         assert!(resolved.include_unrated);
         assert_eq!(resolved.top, 0);
         assert_eq!(resolved.coins, None);
+        assert_eq!(resolved.strategy, UpgradeStrategy::ResourceEfficiency);
 
         let resolved = parse_plan_query(
-            "coins=100&pp=200&coin_weight=1.5&pp_weight=3&include_buffies=false&include_unrated=false&top=5&unknown=x",
+            "coins=100&pp=200&coin_weight=1.5&pp_weight=3&include_buffies=false&include_unrated=false&top=5&strategy=ranked_efficiency&unknown=x",
         )
         .expect("valid query")
         .resolve()
@@ -836,6 +858,13 @@ mod tests {
         assert!(!resolved.include_buffies);
         assert!(!resolved.include_unrated);
         assert_eq!(resolved.top, 5);
+        assert_eq!(resolved.strategy, UpgradeStrategy::RankedEfficiency);
+
+        let resolved = parse_plan_query("strategy=resource_efficiency")
+            .expect("valid query")
+            .resolve()
+            .expect("resolve");
+        assert_eq!(resolved.strategy, UpgradeStrategy::ResourceEfficiency);
     }
 
     #[test]
@@ -859,6 +888,18 @@ mod tests {
                 "coin_weight and pp_weight must be non-negative",
             ),
             ("top=251", "top must be between 0 and 250"),
+            (
+                "strategy=invalid",
+                "strategy must be 'resource_efficiency' or 'ranked_efficiency'",
+            ),
+            (
+                "strategy=Resource_Efficiency",
+                "strategy must be 'resource_efficiency' or 'ranked_efficiency'",
+            ),
+            (
+                "strategy=resource_efficiency&strategy=ranked_efficiency",
+                "invalid query parameters",
+            ),
         ];
         for (query, expected) in cases {
             let error = parse_plan_query(query)
@@ -1365,5 +1406,107 @@ mod tests {
         assert_eq!(response.maps[0].map_name, "Goldarm Gulch");
         assert_eq!(response.mode_summaries.len(), 1);
         assert_eq!(response.mode_summaries[0].mode, "bounty");
+    }
+
+    #[test]
+    fn plan_strategy_default_and_ranked_match_bs_api_payload_shape() {
+        let meta = sample_meta();
+        let player = sample_player();
+
+        let default_query = parse_plan_query("")
+            .expect("query")
+            .resolve()
+            .expect("resolve");
+        assert_eq!(default_query.strategy, UpgradeStrategy::ResourceEfficiency);
+        let default_plan =
+            compute_plan(&meta, player.clone(), default_query).expect("default plan");
+        assert_eq!(default_plan.strategy, UpgradeStrategy::ResourceEfficiency);
+        assert_eq!(default_plan.ranked_summary.p11_count, 0);
+        assert_eq!(default_plan.ranked_summary.diamond_target, 12);
+        assert_eq!(default_plan.ranked_summary.modes_covered, 0);
+        assert_eq!(default_plan.ranked_summary.total_ranked_modes, 1);
+        let default_json = serde_json::to_value(&default_plan).expect("serialize default plan");
+        assert_eq!(default_json["strategy"], "resource_efficiency");
+        assert_eq!(default_json["ranked_summary"]["p11_count"], 0);
+        assert_eq!(default_json["ranked_summary"]["diamond_target"], 12);
+        assert_eq!(default_json["ranked_summary"]["modes_covered"], 0);
+        assert_eq!(default_json["ranked_summary"]["total_ranked_modes"], 1);
+        assert_eq!(
+            default_json["ranked_summary"]["mode_coverage"][0]["mode"],
+            "gemGrab"
+        );
+        assert_eq!(
+            default_json["ranked_summary"]["mode_coverage"][0]["ready_p11_count"],
+            0
+        );
+        assert_eq!(
+            default_json["ranked_summary"]["mode_coverage"][0]["total_ranked_maps"],
+            1
+        );
+        assert_eq!(default_json["recommendations"][0]["step"], "PowerTo7Gadget");
+        assert_eq!(default_json["recommendations"][0]["ranked_maps_strong"], 0);
+
+        let ranked_query = parse_plan_query("strategy=ranked_efficiency")
+            .expect("query")
+            .resolve()
+            .expect("resolve");
+        assert_eq!(ranked_query.strategy, UpgradeStrategy::RankedEfficiency);
+        let ranked_plan = compute_plan(&meta, player, ranked_query).expect("ranked plan");
+        assert_eq!(ranked_plan.strategy, UpgradeStrategy::RankedEfficiency);
+        assert_eq!(ranked_plan.ranked_summary.p11_count, 0);
+        assert_eq!(ranked_plan.ranked_summary.total_ranked_modes, 1);
+        let ranked_json = serde_json::to_value(&ranked_plan).expect("serialize ranked plan");
+        assert_eq!(ranked_json["strategy"], "ranked_efficiency");
+        assert_eq!(ranked_json["ranked_summary"]["diamond_target"], 12);
+        assert_eq!(ranked_json["recommendations"][0]["step"], "RankedReady");
+        assert_eq!(ranked_json["recommendations"][0]["target_power"], 11);
+        assert_eq!(ranked_json["recommendations"][0]["ranked_maps_strong"], 1);
+        let reasons = ranked_json["recommendations"][0]["reasons"]
+            .as_array()
+            .expect("reasons");
+        assert!(!reasons.is_empty());
+        assert!(reasons.iter().any(|reason| reason == "A-Tier meta"));
+        assert!(
+            reasons
+                .iter()
+                .any(|reason| reason == "Strong on 1/1 Ranked maps")
+        );
+        assert!(reasons.iter().any(|reason| reason == "Fills Gem Grab gap"));
+        assert!(
+            reasons
+                .iter()
+                .any(|reason| reason == "Includes Hypercharge")
+        );
+    }
+
+    #[test]
+    fn invalid_strategy_plan_query_returns_sanitized_400_error() {
+        for query in [
+            "strategy=invalid",
+            "strategy=Ranked_Efficiency",
+            "strategy=",
+        ] {
+            let error = parse_plan_query(query)
+                .and_then(PlanQuery::resolve)
+                .expect_err("invalid strategy must be rejected");
+            let parts = error.parts();
+            assert_eq!(parts.status, 400, "query: {query}");
+            assert_eq!(parts.code, "bad_request", "query: {query}");
+            assert_eq!(
+                parts.message,
+                "strategy must be 'resource_efficiency' or 'ranked_efficiency'"
+            );
+            let body = ErrorBody {
+                error: parts.message,
+                code: parts.code,
+            };
+            let json = serde_json::to_value(&body).expect("serialize error body");
+            assert_eq!(
+                json["error"],
+                "strategy must be 'resource_efficiency' or 'ranked_efficiency'"
+            );
+            assert_eq!(json["code"], "bad_request");
+            assert!(!json.to_string().contains("invalid"));
+        }
     }
 }

@@ -9,6 +9,7 @@ const STEP_LABELS = {
   MissingGears: "Complete Gears",
   MissingHyperCharge: "Unlock Hyper Charge",
   Buffies: "Add Buffies",
+  RankedReady: "Ranked Ready (P11)",
 };
 
 const state = {
@@ -17,6 +18,7 @@ const state = {
   metadata: {},
   mapsPool: "ranked",
   mapsMode: "",
+  planStrategy: "resource_efficiency",
 };
 const failedIconIds = new Set();
 const MODE_LABELS = {
@@ -27,6 +29,14 @@ const MODE_LABELS = {
   hotZone: "Hot Zone",
   knockout: "Knockout",
 };
+const RANKED_MODES = [
+  ["gemGrab", "Gem Grab"],
+  ["brawlBall", "Brawl Ball"],
+  ["heist", "Heist"],
+  ["bounty", "Bounty"],
+  ["hotZone", "Hot Zone"],
+  ["knockout", "Knockout"],
+];
 
 function modeLabel(mode) {
   return MODE_LABELS[mode] || String(mode || "");
@@ -201,6 +211,71 @@ function budgetPill(recommendation, hasBudget) {
   return badge(ok ? "pill ok" : "pill save", ok ? "[OK]" : "[Save]");
 }
 
+function renderRankedReadiness(summary) {
+  const card = el("section", "ranked-readiness-card");
+  const p11Count = Number(summary.p11_count || 0);
+  const diamondTarget = Number(summary.diamond_target || 12);
+  const header = el("div", "readiness-header");
+  header.replaceChildren(
+    el("p", "readiness-title", "Ranked Readiness"),
+    badge("pill ok", `${p11Count} / ${diamondTarget} Power 11`)
+  );
+
+  const progress = document.createElement("progress");
+  progress.className = "readiness-progress";
+  progress.max = diamondTarget > 0 ? diamondTarget : 12;
+  progress.value = Math.min(p11Count, progress.max);
+  progress.setAttribute(
+    "aria-label",
+    `${p11Count} of ${diamondTarget} Power 11 brawlers`
+  );
+
+  const modeRow = el("div", "mode-chip-row");
+  const coverage = Array.isArray(summary.mode_coverage) ? summary.mode_coverage : [];
+  const byMode = {};
+  coverage.forEach((entry) => {
+    if (entry && typeof entry.mode === "string") {
+      byMode[entry.mode] = entry;
+    }
+  });
+  RANKED_MODES.forEach(([mode, label]) => {
+    const entry = byMode[mode] || {};
+    const ready = Number(entry.ready_p11_count || 0);
+    const covered = ready >= 1;
+    const chip = badge(
+      `mode-chip ${covered ? "covered" : "missing"}`,
+      `${label} · ${ready}`
+    );
+    chip.setAttribute("data-mode", mode);
+    chip.setAttribute("data-covered", covered ? "true" : "false");
+    chip.title = covered ? `${ready} Power 11 ready` : "No Power 11 ready";
+    modeRow.append(chip);
+  });
+
+  const modesCovered = Number(summary.modes_covered || 0);
+  const totalModes = Number(summary.total_ranked_modes || RANKED_MODES.length);
+  const meta = el(
+    "p",
+    "readiness-meta",
+    `${modesCovered} of ${totalModes} modes covered`
+  );
+  card.replaceChildren(header, progress, modeRow, meta);
+  return card;
+}
+
+function reasonChips(reasons) {
+  const wrapper = el("div", "reason-chips");
+  if (!Array.isArray(reasons) || !reasons.length) {
+    return wrapper;
+  }
+  reasons.forEach((reason) => {
+    if (typeof reason === "string" && reason.trim()) {
+      wrapper.append(badge("reason-chip", reason.trim()));
+    }
+  });
+  return wrapper;
+}
+
 function renderPlan(data) {
   const container = byId("plan-content");
   if (!container) {
@@ -212,6 +287,10 @@ function renderPlan(data) {
   const ratedCount = Number(data.rated_count || 0);
   const unratedCount = Number(data.unrated_count || 0);
   const recommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
+  const strategy = typeof data.strategy === "string"
+    ? data.strategy
+    : state.planStrategy;
+  const rankedActive = strategy === "ranked_efficiency";
 
   let summary = `Player ${player.name || "Unknown"} (#${player.player_tag || ""}) · ${ratedCount} rated`;
   if (unratedCount > 0) {
@@ -222,6 +301,15 @@ function renderPlan(data) {
     summary += ` · showing ${recommendations.length} of ${totalSteps}`;
   }
   nodes.push(el("p", "result-meta", summary));
+
+  if (
+    rankedActive
+    && data.ranked_summary
+    && typeof data.ranked_summary === "object"
+    && !Array.isArray(data.ranked_summary)
+  ) {
+    nodes.push(renderRankedReadiness(data.ranked_summary));
+  }
 
   const countBanner = byId("plan-count-banner");
   if (countBanner) {
@@ -243,6 +331,7 @@ function renderPlan(data) {
     { label: "Brawler", numeric: false },
     { label: "Tier", numeric: false },
     { label: "Milestone", numeric: false },
+    { label: "Reasons", numeric: false },
     { label: "Power", numeric: true },
     { label: "Coins", numeric: true },
     { label: "PP", numeric: true },
@@ -261,6 +350,7 @@ function renderPlan(data) {
       td(identity),
       td(tierCell),
       td(stepLabel(rec.step)),
+      td(reasonChips(rec.reasons), "reasons-cell"),
       td(`${rec.current_power} → ${rec.target_power}`, "num"),
       td(String(rec.coin_cost), "num"),
       td(String(rec.pp_cost), "num"),
@@ -481,6 +571,12 @@ async function fetchPlan(tag) {
   params.set("include_buffies", byId("include-buffies").checked ? "true" : "false");
   params.set("include_unrated", byId("include-unrated").checked ? "true" : "false");
   params.set("top", "0");
+  params.set(
+    "strategy",
+    state.planStrategy === "ranked_efficiency"
+      ? "ranked_efficiency"
+      : "resource_efficiency"
+  );
   const encoded = encodeURIComponent(`#${tag}`);
   return fetchJson(`/api/v1/players/${encoded}/plan?${params.toString()}`);
 }
@@ -501,6 +597,9 @@ function updateUrl(tag) {
   const url = new URL(window.location.href);
   url.search = "";
   url.searchParams.set("tag", tag);
+  if (state.planStrategy === "ranked_efficiency") {
+    url.searchParams.set("strategy", "ranked_efficiency");
+  }
   window.history.replaceState(null, "", url.toString());
 }
 
@@ -546,6 +645,37 @@ async function refreshMaps() {
   }
 }
 
+async function refreshPlan() {
+  if (!state.tag) {
+    return;
+  }
+  try {
+    const data = await fetchPlan(state.tag);
+    renderPlan(data);
+  } catch (error) {
+    setStatus(error.message || "Could not refresh upgrade order.", true);
+  }
+}
+
+function syncStrategyButtons() {
+  document.querySelectorAll("[data-strategy]").forEach((button) => {
+    const active = button.dataset.strategy === state.planStrategy;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function setPlanStrategy(strategy) {
+  state.planStrategy = strategy === "ranked_efficiency"
+    ? "ranked_efficiency"
+    : "resource_efficiency";
+  syncStrategyButtons();
+  if (state.tag) {
+    updateUrl(state.tag);
+    refreshPlan();
+  }
+}
+
 function activateTab(tab) {
   const buttons = document.querySelectorAll(".tab-button");
   buttons.forEach((button) => {
@@ -576,6 +706,9 @@ async function copyShareLink() {
   const url = new URL(window.location.href);
   url.search = "";
   url.searchParams.set("tag", tag);
+  if (state.planStrategy === "ranked_efficiency") {
+    url.searchParams.set("strategy", "ranked_efficiency");
+  }
   const shareUrl = url.toString();
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -662,6 +795,11 @@ function init() {
     button.addEventListener("click", () => activateTab(button.dataset.tab));
   });
 
+  document.querySelectorAll("[data-strategy]").forEach((button) => {
+    button.addEventListener("click", () => {
+      setPlanStrategy(button.dataset.strategy || "resource_efficiency");
+    });
+  });
   document.querySelectorAll("[data-pool]").forEach((button) => {
     button.addEventListener("click", () => {
       state.mapsPool = button.dataset.pool === "all" ? "all" : "ranked";
@@ -725,6 +863,10 @@ function init() {
   if (params.get("include_unrated") === "false") {
     byId("include-unrated").checked = false;
   }
+  if (params.get("strategy") === "ranked_efficiency") {
+    state.planStrategy = "ranked_efficiency";
+  }
+  syncStrategyButtons();
 
   const rawTag = params.get("tag");
   if (rawTag !== null) {

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bs_core::{MapPool, MetaCatalog, PlayerProfile, UpgradeConfig};
+use bs_core::{MapPool, MetaCatalog, PlayerProfile, UpgradeConfig, UpgradeStrategy};
 use bs_data::{
     BrawlApiClient, BrawlApiClientConfig, BrawlClient, BrawlClientConfig, BrawlerInfoDto,
     DataError, EventRotationItemDto, load_meta_catalog, normalize_brawler_name,
@@ -96,6 +96,10 @@ struct PlanArgs {
     #[arg(long)]
     player_json: Option<PathBuf>,
 
+    /// Upgrade ranking strategy (resource or ranked).
+    #[arg(long, value_enum, default_value = "resource")]
+    strategy: PlanStrategyArg,
+
     /// Optional coin budget.
     #[arg(long)]
     coins: Option<u32>,
@@ -123,6 +127,21 @@ struct PlanArgs {
     /// Maximum recommendations to show (0 shows all).
     #[arg(long, default_value_t = 15)]
     top: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum PlanStrategyArg {
+    Resource,
+    Ranked,
+}
+
+impl From<PlanStrategyArg> for UpgradeStrategy {
+    fn from(value: PlanStrategyArg) -> Self {
+        match value {
+            PlanStrategyArg::Resource => Self::ResourceEfficiency,
+            PlanStrategyArg::Ranked => Self::RankedEfficiency,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -475,6 +494,7 @@ async fn run_plan(args: PlanArgs) -> Result<(), CliError> {
         },
     };
 
+    let strategy = UpgradeStrategy::from(args.strategy);
     let config = UpgradeConfig {
         coin_weight: args.coin_weight,
         pp_weight: args.pp_weight,
@@ -483,8 +503,9 @@ async fn run_plan(args: PlanArgs) -> Result<(), CliError> {
         include_buffies: !args.no_buffies,
         include_unrated: !args.rated_only,
         unrated_score: 0.5,
-        strategy: Default::default(),
+        strategy,
     };
+    let ranked_summary = bs_core::ranked_readiness_summary(&loaded.profile, &meta);
     let all_recommendations = bs_core::rank_upgrades(&loaded.profile, &meta, &config)?;
     let total_owned_steps = all_recommendations.len();
     let unrated_count = all_recommendations
@@ -513,6 +534,8 @@ async fn run_plan(args: PlanArgs) -> Result<(), CliError> {
         include_unrated: !args.rated_only,
         unrated_count,
         total_owned_steps,
+        strategy,
+        ranked_summary,
         recommendations,
     };
 
