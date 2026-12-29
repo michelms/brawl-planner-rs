@@ -184,7 +184,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "bs-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "bs-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bs-api",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "bs-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "thiserror 2.0.24",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "bs-data"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bs-core",
  "reqwest",
@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "bs-worker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bs-core",
  "bs-data",
