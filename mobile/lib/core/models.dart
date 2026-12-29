@@ -25,6 +25,22 @@ bool _asBool(Object? value, {bool fallback = false}) =>
 
 List<dynamic> _asList(Object? value) => value is List ? value : const [];
 
+/// Map pool query values accepted by `/api/v1/players/{tag}/maps`.
+enum MapPool {
+  all('all'),
+  ranked('ranked');
+
+  const MapPool(this.value);
+
+  final String value;
+
+  static MapPool fromJson(Object? raw) =>
+      raw == 'ranked' ? MapPool.ranked : MapPool.all;
+
+  @override
+  String toString() => value;
+}
+
 class ApiErrorResponse {
   const ApiErrorResponse({required this.error, required this.code});
 
@@ -48,12 +64,16 @@ class HealthResponse {
     required this.playerCacheTtlSecs,
     required this.eventsCacheTtlSecs,
     required this.disclaimer,
+    this.rankedSeason,
+    this.rankedMapCount = 0,
   });
 
   final String status;
   final String service;
   final int metaBrawlerCount;
   final int metaMapCount;
+  final int? rankedSeason;
+  final int rankedMapCount;
   final int playerCacheTtlSecs;
   final int eventsCacheTtlSecs;
   final String disclaimer;
@@ -64,6 +84,8 @@ class HealthResponse {
       service: _asString(json['service']),
       metaBrawlerCount: _asInt(json['meta_brawler_count']),
       metaMapCount: _asInt(json['meta_map_count']),
+      rankedSeason: _asNullableInt(json['ranked_season']),
+      rankedMapCount: _asInt(json['ranked_map_count']),
       playerCacheTtlSecs: _asInt(json['player_cache_ttl_secs']),
       eventsCacheTtlSecs: _asInt(json['events_cache_ttl_secs']),
       disclaimer: _asString(json['disclaimer'], fallback: kFallbackDisclaimer),
@@ -395,6 +417,7 @@ class AccountPick {
     required this.fitScore,
     required this.readiness,
     required this.accountFit,
+    this.myTier,
   });
 
   final String brawlerName;
@@ -403,6 +426,7 @@ class AccountPick {
   final double fitScore;
   final double readiness;
   final double accountFit;
+  final String? myTier;
 
   factory AccountPick.fromJson(Map<String, dynamic> json) {
     return AccountPick(
@@ -412,9 +436,119 @@ class AccountPick {
       fitScore: _asDouble(json['fit_score']),
       readiness: _asDouble(json['readiness']),
       accountFit: _asDouble(json['account_fit']),
+      myTier: _asNullableString(json['my_tier']),
     );
   }
 }
+
+class UnderleveledWarning {
+  const UnderleveledWarning({
+    required this.brawlerName,
+    required this.metaTier,
+    required this.mapFitScore,
+    required this.currentPower,
+    required this.currentAccountFit,
+    required this.potentialAccountFit,
+    required this.beatsCurrentBestBy,
+    required this.rankedIneligible,
+    required this.message,
+  });
+
+  final String brawlerName;
+  final String metaTier;
+  final double mapFitScore;
+  final int currentPower;
+  final double currentAccountFit;
+  final double potentialAccountFit;
+  final double beatsCurrentBestBy;
+  final bool rankedIneligible;
+  final String message;
+
+  factory UnderleveledWarning.fromJson(Map<String, dynamic> json) {
+    return UnderleveledWarning(
+      brawlerName: _asString(json['brawler_name']),
+      metaTier: _asString(json['meta_tier'], fallback: 'D'),
+      mapFitScore: _asDouble(json['map_fit_score']),
+      currentPower: _asInt(json['current_power']),
+      currentAccountFit: _asDouble(json['current_account_fit']),
+      potentialAccountFit: _asDouble(json['potential_account_fit']),
+      beatsCurrentBestBy: _asDouble(json['beats_current_best_by']),
+      rankedIneligible: _asBool(json['ranked_ineligible']),
+      message: _asString(json['message']),
+    );
+  }
+}
+
+class ModePickSummary {
+  const ModePickSummary({
+    required this.brawlerName,
+    required this.metaTier,
+    required this.averageFit,
+    required this.modeScore,
+    required this.mapCount,
+    required this.ownedPower,
+    required this.rankedReady,
+  });
+
+  final String brawlerName;
+  final String? metaTier;
+  final double averageFit;
+  final double modeScore;
+  final int mapCount;
+  final int? ownedPower;
+  final bool rankedReady;
+
+  factory ModePickSummary.fromJson(Map<String, dynamic> json) {
+    return ModePickSummary(
+      brawlerName: _asString(json['brawler_name']),
+      metaTier: _asNullableString(json['meta_tier']),
+      averageFit: _asDouble(json['average_fit']),
+      modeScore: _asDouble(json['mode_score']),
+      mapCount: _asInt(json['map_count']),
+      ownedPower: _asNullableInt(json['owned_power']),
+      rankedReady: _asBool(json['ranked_ready']),
+    );
+  }
+}
+
+class ModeRankedSummary {
+  const ModeRankedSummary({
+    required this.mode,
+    required this.mapCount,
+    required this.topPicks,
+  });
+
+  final String mode;
+  final int mapCount;
+  final List<ModePickSummary> topPicks;
+
+  factory ModeRankedSummary.fromJson(Map<String, dynamic> json) {
+    return ModeRankedSummary(
+      mode: _asString(json['mode']),
+      mapCount: _asInt(json['map_count']),
+      topPicks: List.unmodifiable(
+        _asList(json['top_picks'])
+            .map((item) => ModePickSummary.fromJson(_asMap(item))),
+      ),
+    );
+  }
+}
+
+class MapPickScore {
+  const MapPickScore({required this.brawlerName, required this.score});
+
+  final String brawlerName;
+  final double score;
+
+  factory MapPickScore.fromJson(Map<String, dynamic> json) {
+    return MapPickScore(
+      brawlerName: _asString(json['brawler_name']),
+      score: _asDouble(json['score']),
+    );
+  }
+}
+
+typedef UnownedTopPick = MapPickScore;
 
 class MapRecommendation {
   const MapRecommendation({
@@ -422,18 +556,25 @@ class MapRecommendation {
     required this.mode,
     required this.picks,
     required this.upgradeTarget,
+    this.inRanked = false,
+    this.underleveledWarnings = const <UnderleveledWarning>[],
+    this.unownedTopPicks = const <MapPickScore>[],
   });
 
   final String mapName;
   final String mode;
+  final bool inRanked;
   final List<AccountPick> picks;
   final AccountPick? upgradeTarget;
+  final List<UnderleveledWarning> underleveledWarnings;
+  final List<MapPickScore> unownedTopPicks;
 
   factory MapRecommendation.fromJson(Map<String, dynamic> json) {
     final rawTarget = json['upgrade_target'];
     return MapRecommendation(
       mapName: _asString(json['map_name']),
       mode: _asString(json['mode']),
+      inRanked: _asBool(json['in_ranked']),
       picks: List.unmodifiable(
         _asList(json['picks'])
             .map((item) => AccountPick.fromJson(_asMap(item))),
@@ -441,6 +582,14 @@ class MapRecommendation {
       upgradeTarget: rawTarget is Map
           ? AccountPick.fromJson(_asMap(rawTarget))
           : null,
+      underleveledWarnings: List.unmodifiable(
+        _asList(json['underleveled_warnings'])
+            .map((item) => UnderleveledWarning.fromJson(_asMap(item))),
+      ),
+      unownedTopPicks: List.unmodifiable(
+        _asList(json['unowned_top_picks'])
+            .map((item) => MapPickScore.fromJson(_asMap(item))),
+      ),
     );
   }
 }
@@ -452,11 +601,17 @@ class PlayerMapsResponse {
     required this.modeFilter,
     required this.maps,
     required this.disclaimer,
+    this.pool = MapPool.all,
+    this.rankedSeason,
+    this.modeSummaries = const <ModeRankedSummary>[],
   });
 
   final PlayerProfile player;
   final bool activeOnly;
   final String? modeFilter;
+  final MapPool pool;
+  final int? rankedSeason;
+  final List<ModeRankedSummary> modeSummaries;
   final List<MapRecommendation> maps;
   final String disclaimer;
 
@@ -465,6 +620,12 @@ class PlayerMapsResponse {
       player: PlayerProfile.fromJson(_asMap(json['player'])),
       activeOnly: _asBool(json['active_only']),
       modeFilter: _asNullableString(json['mode_filter']),
+      pool: MapPool.fromJson(json['pool']),
+      rankedSeason: _asNullableInt(json['ranked_season']),
+      modeSummaries: List.unmodifiable(
+        _asList(json['mode_summaries'])
+            .map((item) => ModeRankedSummary.fromJson(_asMap(item))),
+      ),
       maps: List.unmodifiable(
         _asList(json['maps'])
             .map((item) => MapRecommendation.fromJson(_asMap(item))),

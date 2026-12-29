@@ -58,7 +58,7 @@ class _AnalysisFormState extends ConsumerState<AnalysisForm> {
     try {
       final tag = normalizePlayerTag(_tagController.text);
       final coins = _parseOptionalUint(_coinsController.text, 'Coins');
-      final pp = _parseOptionalUint(_ppController.text, 'Power Points');
+      final pp = _parseOptionalUint(_ppController.text, 'Power Pts');
       final ppWeight = _parsePpWeight(_ppWeightController.text);
       unawaited(
         ref
@@ -150,7 +150,7 @@ class _AnalysisFormState extends ConsumerState<AnalysisForm> {
                     controller: _ppController,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
-                      labelText: 'Power Points',
+                      labelText: 'Power Pts',
                       hintText: 'optional',
                     ),
                   ),

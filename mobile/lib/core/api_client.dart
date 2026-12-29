@@ -109,12 +109,14 @@ class BsApiClient {
 
   Future<PlayerMapsResponse> playerMaps(
     String rawTag, {
+    MapPool pool = MapPool.all,
     String? mode,
     int top = 3,
     bool activeOnly = false,
   }) async {
     final tag = normalizePlayerTag(rawTag);
     final query = <String, dynamic>{
+      'pool': pool.value,
       'top': top,
       'active_only': activeOnly ? 'true' : 'false',
     };

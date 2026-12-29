@@ -17,6 +17,12 @@ class ApiConfig {
   static const String androidDebugBaseUrl = 'http://10.0.2.2:8501';
   static const String localDebugBaseUrl = 'http://127.0.0.1:8501';
 
+  static final RegExp _schemePrefix = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*://');
+  static final RegExp _whitespace = RegExp(r'\s');
+  static final RegExp _hostLabel = RegExp(
+    r'^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$',
+  );
+
   factory ApiConfig.initial() => ApiConfig(baseUrl: defaultBaseUrl);
 
   /// Default URL when no persisted override exists.
@@ -35,27 +41,66 @@ class ApiConfig {
     return localDebugBaseUrl;
   }
 
+  static String _withDefaultScheme(String value) {
+    return _schemePrefix.hasMatch(value) ? value : 'https://$value';
+  }
+
+  static String? _validateHost(String host) {
+    if (host.isEmpty) {
+      return 'Enter a valid URL, for example https://example.com.';
+    }
+    if (host.toLowerCase() == 'localhost') return null;
+    if (host.contains(':')) {
+      // Allow IPv6 literals only when they parse as a valid address.
+      final parsed = Uri.tryParse('https://[$host]');
+      if (parsed == null || parsed.host.isEmpty) {
+        return 'Enter a valid host, for example https://example.com.';
+      }
+      return null;
+    }
+    final labels = host.split('.');
+    if (labels.length < 2) {
+      return 'Enter a valid host, for example https://example.com.';
+    }
+    for (final label in labels) {
+      if (label.isEmpty || label.length > 63 || !_hostLabel.hasMatch(label)) {
+        return 'Enter a valid host, for example https://example.com.';
+      }
+    }
+    return null;
+  }
+
+  /// Normalize user input by trimming whitespace, prepending `https://` when no
+  /// scheme is supplied, and removing trailing slashes.
   static String normalizeBaseUrl(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
-    return trimmed.replaceAll(RegExp(r'/+$'), '');
+    final withScheme = _withDefaultScheme(trimmed);
+    return withScheme.replaceAll(RegExp(r'/+$'), '');
   }
 
   /// Returns a user-facing validation error, or `null` when [raw] is allowed.
   ///
-  /// Release builds require HTTPS; [releaseOverride] is exposed for tests.
+  /// Bare hostnames are normalized with an implicit `https://` prefix before
+  /// validation. Release builds require HTTPS; [releaseOverride] is exposed for
+  /// tests.
   static String? validateBaseUrl(String raw, {bool? releaseOverride}) {
-    final value = raw.trim();
-    if (value.isEmpty) return 'API base URL is required.';
-    final uri = Uri.tryParse(value);
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 'API base URL is required.';
+    if (_whitespace.hasMatch(trimmed)) {
+      return 'API base URL must not contain whitespace.';
+    }
+    final candidate = _withDefaultScheme(trimmed);
+    final uri = Uri.tryParse(candidate);
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
       return 'Enter a valid URL, for example https://example.com.';
     }
-    if (uri.scheme != 'https' && uri.scheme != 'http') {
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'https' && scheme != 'http') {
       return 'API base URL must start with https://.';
     }
     final release = releaseOverride ?? kReleaseMode;
-    if (release && uri.scheme != 'https') {
+    if (release && scheme != 'https') {
       return 'Release builds require an https:// API base URL.';
     }
     if (uri.userInfo.isNotEmpty) {
@@ -64,6 +109,8 @@ class ApiConfig {
     if (uri.hasQuery || uri.hasFragment) {
       return 'API base URL must not include a query or fragment.';
     }
+    final hostError = _validateHost(uri.host);
+    if (hostError != null) return hostError;
     return null;
   }
 

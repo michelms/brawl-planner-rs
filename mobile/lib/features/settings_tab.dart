@@ -42,13 +42,15 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       setState(() => _baseUrlError = error);
       return;
     }
+    final normalized = ApiConfig.normalizeBaseUrl(value);
     setState(() {
       _baseUrlError = null;
       _saving = true;
     });
     try {
-      await ref.read(apiConfigProvider.notifier).saveBaseUrl(value);
+      await ref.read(apiConfigProvider.notifier).saveBaseUrl(normalized);
       if (!mounted) return;
+      _baseUrlController.text = normalized;
       setState(() => _saving = false);
       ref.invalidate(healthProvider);
     } on FormatException catch (error) {
@@ -79,7 +81,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     );
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -157,9 +159,11 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                       SizedBox(width: 10),
-                      Text(
-                        'Pinging /api/v1/health…',
-                        style: TextStyle(color: kMuted, fontSize: 12),
+                      Expanded(
+                        child: Text(
+                          'Pinging /api/v1/health…',
+                          style: TextStyle(color: kMuted, fontSize: 12),
+                        ),
                       ),
                     ],
                   ),
@@ -184,6 +188,14 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                         value:
                             '${response.metaBrawlerCount} brawlers · ${response.metaMapCount} maps',
                       ),
+                      if (response.rankedSeason != null ||
+                          response.rankedMapCount > 0)
+                        _HealthRow(
+                          label: 'Ranked',
+                          value: response.rankedSeason == null
+                              ? '${response.rankedMapCount} Ranked maps'
+                              : 'Season ${response.rankedSeason} · ${response.rankedMapCount} Ranked maps',
+                        ),
                       _HealthRow(
                         label: 'Cache TTL',
                         value:
