@@ -18,9 +18,11 @@
   --radius-small: 12px;
   --shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
   --shadow-soft: 0 12px 30px rgba(0, 0, 0, 0.26);
-  --btn-height-md: 40px;
-  --btn-height-sm: 36px;
+  --btn-height: 40px;
+  --btn-font-size: 0.875rem;
+  --btn-font-weight: 700;
   --btn-radius: 10px;
+  --btn-group-radius: 14px;
 }
 
 * {
@@ -366,11 +368,15 @@ select:focus {
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: var(--btn-height-md);
-  min-height: var(--btn-height-md);
+  height: var(--btn-height);
+  min-height: var(--btn-height);
   padding: 0 1rem;
   border-radius: var(--btn-radius);
+  font-family: inherit;
+  font-size: var(--btn-font-size);
+  font-weight: var(--btn-font-weight);
   line-height: 1;
+  letter-spacing: 0.01em;
   white-space: nowrap;
 }
 
@@ -379,12 +385,14 @@ select:focus {
   align-items: center;
   justify-content: center;
   gap: 0.35rem;
-  height: var(--btn-height-md);
-  min-height: var(--btn-height-md);
+  height: var(--btn-height);
+  min-height: var(--btn-height);
   padding: 0 1rem;
   border-radius: var(--btn-radius);
   border: 1px solid transparent;
-  font-weight: 800;
+  font-family: inherit;
+  font-size: var(--btn-font-size);
+  font-weight: var(--btn-font-weight);
   line-height: 1;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -413,12 +421,12 @@ select:focus {
 .button.primary {
   background: linear-gradient(180deg, #78B1FF 0%, var(--accent) 100%);
   color: var(--accent-ink);
-  box-shadow: 0 8px 22px rgba(91, 155, 248, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  box-shadow: 0 6px 16px -2px rgba(91, 155, 248, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 .button.primary:hover {
   background: linear-gradient(180deg, #8EBCFF 0%, #6AA6FA 100%);
-  box-shadow: 0 10px 26px rgba(91, 155, 248, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  box-shadow: 0 8px 20px -2px rgba(91, 155, 248, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
 
 .button.secondary {
@@ -449,10 +457,10 @@ select:focus {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: stretch;
   width: 100%;
-  gap: 0.35rem;
-  padding: 0.3rem;
+  gap: 4px;
+  padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--btn-group-radius);
   background: rgba(16, 24, 43, 0.78);
   box-shadow: var(--shadow-soft), inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
@@ -463,16 +471,18 @@ select:focus {
   justify-content: center;
   width: 100%;
   min-width: 0;
-  height: var(--btn-height-md);
-  min-height: var(--btn-height-md);
+  height: var(--btn-height);
+  min-height: var(--btn-height);
   padding: 0 0.75rem;
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--btn-radius);
   color: var(--muted);
-  font-size: 0.84rem;
-  font-weight: 800;
-  line-height: 1.1;
+  font-family: inherit;
+  font-size: var(--btn-font-size);
+  font-weight: var(--btn-font-weight);
+  line-height: 1;
+  letter-spacing: 0.01em;
   text-align: center;
   white-space: normal;
   transition: color 140ms ease, background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
@@ -542,8 +552,8 @@ select:focus {
   border-radius: 999px;
   background: #0A1222;
   color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 800;
+  font-size: 0.8125rem;
+  font-weight: 700;
   transition: color 140ms ease, background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -593,24 +603,28 @@ select:focus {
 }
 
 .compact-button {
-  height: var(--btn-height-sm);
-  min-height: var(--btn-height-sm);
-  padding: 0 0.8rem;
+  height: var(--btn-height);
+  min-height: var(--btn-height);
+  min-width: 112px;
+  padding: 0 1rem;
   border-radius: var(--btn-radius);
-  font-size: 0.78rem;
+  font-family: inherit;
+  font-size: var(--btn-font-size);
+  font-weight: var(--btn-font-weight);
   line-height: 1;
+  letter-spacing: 0.01em;
   white-space: nowrap;
 }
 
 .strategy-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  height: var(--btn-height-sm);
+  gap: 3px;
+  height: var(--btn-height);
   padding: 3px;
   box-sizing: border-box;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--btn-group-radius);
   background: #0A1222;
   box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.35);
 }
@@ -619,16 +633,18 @@ select:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  align-self: stretch;
+  height: 100%;
   min-height: 0;
-  padding: 0 0.78rem;
+  padding: 0 0.9rem;
   border: 0;
-  border-radius: 999px;
+  border-radius: calc(var(--btn-radius) - 1px);
   background: transparent;
   color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 800;
+  font-family: inherit;
+  font-size: var(--btn-font-size);
+  font-weight: var(--btn-font-weight);
   line-height: 1;
+  letter-spacing: 0.01em;
   white-space: nowrap;
   transition: color 140ms ease, background 140ms ease, box-shadow 140ms ease;
 }
@@ -1250,21 +1266,21 @@ select:focus {
   }
 
   .action-toggle {
-    min-height: var(--btn-height-md);
+    min-height: var(--btn-height);
   }
 
   .form-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     flex: 0 1 auto;
     align-items: center;
-    width: min(100%, 356px);
+    width: min(100%, 360px);
     margin-left: auto;
   }
 
   .lookup-actions .button {
     width: 100%;
-    height: var(--btn-height-md);
-    min-height: var(--btn-height-md);
+    height: var(--btn-height);
+    min-height: var(--btn-height);
   }
 }
 
@@ -1310,16 +1326,10 @@ select:focus {
     border-radius: 16px;
   }
 
-  .tabs {
-    padding: 0.25rem;
-    border-radius: 16px;
-  }
-
   .tab-button {
-    height: var(--btn-height-md);
-    min-height: var(--btn-height-md);
+    height: var(--btn-height);
+    min-height: var(--btn-height);
     padding: 0 0.5rem;
-    font-size: 0.82rem;
   }
 
   .plan-toolbar {
