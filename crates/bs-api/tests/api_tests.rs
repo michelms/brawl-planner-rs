@@ -434,7 +434,30 @@ async fn index_and_stylesheet_expose_favicon_and_aligned_panel_rules() {
     let index = String::from_utf8_lossy(&index_body);
     assert!(index.contains(r#"href="/favicon.svg""#));
     assert!(index.contains(r#"name="theme-color""#));
+    assert!(index.contains(r#"src="/hero-banner.jpg""#));
+    assert!(index.contains(r#"alt="Brawl Planner moonlit arena hero artwork""#));
+    assert!(index.contains(r#"class="hero-art""#));
+    assert!(index.contains(r#"id="catalog-summary""#));
+    assert!(index.contains("BRAWL STARS"));
     assert!(!index.contains("data:image/"));
+    assert!(index.contains("Supercell"));
+
+    let app_js_response = router
+        .clone()
+        .oneshot(request(Method::GET, "/app.js"))
+        .await
+        .expect("app.js response");
+    assert_eq!(app_js_response.status(), StatusCode::OK);
+    let app_js_body = body_bytes(app_js_response).await;
+    let app_js = String::from_utf8_lossy(&app_js_body);
+    for forbidden in [
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+    ] {
+        assert!(!app_js.contains(forbidden), "forbidden sink: {forbidden}");
+    }
 
     let css_response = router
         .oneshot(request(Method::GET, "/styles.css"))
@@ -456,6 +479,56 @@ async fn index_and_stylesheet_expose_favicon_and_aligned_panel_rules() {
     assert!(css.contains("justify-content: space-between;"));
     assert!(css.contains("gap: 16px;"));
     assert!(css.contains(".brawler-avatar"));
+    assert!(css.contains(".hero-art"));
+    assert!(css.contains("object-position: center 22%;"));
+    assert!(css.contains("#080D1A"));
+}
+
+#[tokio::test]
+async fn hero_banner_serves_jpeg_with_cache_headers_and_magic_bytes() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake), &[], false);
+
+    let response = router
+        .oneshot(request(Method::GET, "/hero-banner.jpg"))
+        .await
+        .expect("hero banner response");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("image/jpeg")
+    );
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok()),
+        Some("public, max-age=86400")
+    );
+    assert_eq!(
+        response
+            .headers()
+            .get("x-content-type-options")
+            .and_then(|value| value.to_str().ok()),
+        Some("nosniff")
+    );
+    assert_eq!(
+        response
+            .headers()
+            .get("content-security-policy")
+            .and_then(|value| value.to_str().ok()),
+        Some(CONTENT_SECURITY_POLICY)
+    );
+    let body = body_bytes(response).await;
+    assert!(body.len() > 2);
+    assert_eq!(&body[..2], &[0xFF, 0xD8]);
 }
 
 #[tokio::test]

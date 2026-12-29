@@ -25,7 +25,9 @@ const HTML_MIME: &str = "text/html; charset=utf-8";
 const CSS_MIME: &str = "text/css; charset=utf-8";
 const JS_MIME: &str = "application/javascript; charset=utf-8";
 const SVG_MIME: &str = "image/svg+xml; charset=utf-8";
+const JPEG_MIME: &str = "image/jpeg";
 const FAVICON_CACHE_CONTROL: &str = "public, max-age=86400";
+const HERO_CACHE_CONTROL: &str = "public, max-age=86400";
 const ICON_CACHE_CONTROL: &str = "public, max-age=86400";
 
 pub async fn index() -> impl IntoResponse {
@@ -56,6 +58,16 @@ pub async fn favicon_svg() -> impl IntoResponse {
             (header::CACHE_CONTROL, FAVICON_CACHE_CONTROL),
         ],
         include_str!("web/favicon.svg"),
+    )
+}
+
+pub async fn hero_banner() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, JPEG_MIME),
+            (header::CACHE_CONTROL, HERO_CACHE_CONTROL),
+        ],
+        include_bytes!("web/hero-banner.jpg").as_slice(),
     )
 }
 

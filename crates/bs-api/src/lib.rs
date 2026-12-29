@@ -290,6 +290,7 @@ pub fn build_router(
         .route("/app.js", get(routes::app_js))
         .route("/favicon.svg", get(routes::favicon_svg))
         .route("/favicon.ico", get(routes::favicon_ico))
+        .route("/hero-banner.jpg", get(routes::hero_banner))
         .route("/api/v1/health", get(routes::health))
         .route("/api/v1/brawlers/metadata", get(routes::brawler_metadata))
         .route("/api/v1/brawlers/{id}/icon", get(routes::brawler_icon))
