@@ -207,6 +207,7 @@ fn test_state_with_catalog(source: Arc<FakeSource>, meta: MetaCatalog) -> Arc<Ap
 
 fn plan_fixture_catalog() -> MetaCatalog {
     MetaCatalog {
+        ranked_season: None,
         brawlers: vec![
             BrawlerMeta {
                 name: "Shelly".to_string(),

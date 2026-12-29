@@ -669,6 +669,7 @@ pub fn compute_maps(
     }
 
     let filtered_meta = MetaCatalog {
+        ranked_season: None,
         brawlers: meta.brawlers.clone(),
         maps: selected_maps,
     };
@@ -691,6 +692,7 @@ mod tests {
 
     fn sample_meta() -> MetaCatalog {
         MetaCatalog {
+            ranked_season: None,
             brawlers: vec![BrawlerMeta {
                 name: "Shelly".to_string(),
                 tier: MetaTier::A,
@@ -698,6 +700,7 @@ mod tests {
                 rated: true,
             }],
             maps: vec![MapModeMeta {
+                in_ranked: false,
                 map_name: "Hard Rock Mine".to_string(),
                 mode: "gemGrab".to_string(),
                 picks: vec![MapPickScore {

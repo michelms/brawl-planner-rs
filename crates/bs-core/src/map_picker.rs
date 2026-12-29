@@ -145,6 +145,7 @@ mod tests {
 
     fn catalog() -> MetaCatalog {
         MetaCatalog {
+            ranked_season: None,
             brawlers: vec![
                 BrawlerMeta {
                     name: "Ace".to_string(),
@@ -160,6 +161,7 @@ mod tests {
                 },
             ],
             maps: vec![MapModeMeta {
+                in_ranked: false,
                 map_name: "Gem Fort".to_string(),
                 mode: "Gem Grab".to_string(),
                 picks: vec![
@@ -259,6 +261,7 @@ mod tests {
         assert!(recs[0].upgrade_target.is_none());
 
         let no_maps = MetaCatalog {
+            ranked_season: None,
             brawlers: meta.brawlers.clone(),
             maps: vec![],
         };
@@ -275,6 +278,7 @@ mod tests {
         };
 
         let nan_brawler = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![BrawlerMeta {
                 name: "Ace".to_string(),
                 tier: MetaTier::A,
@@ -289,6 +293,7 @@ mod tests {
         ));
 
         let inf_pick = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![BrawlerMeta {
                 name: "Ace".to_string(),
                 tier: MetaTier::A,
@@ -296,6 +301,7 @@ mod tests {
                 rated: true,
             }],
             maps: vec![MapModeMeta {
+                in_ranked: false,
                 map_name: "Map".to_string(),
                 mode: "Mode".to_string(),
                 picks: vec![MapPickScore {
