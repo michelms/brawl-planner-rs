@@ -483,6 +483,7 @@ async fn run_plan(args: PlanArgs) -> Result<(), CliError> {
         include_buffies: !args.no_buffies,
         include_unrated: !args.rated_only,
         unrated_score: 0.5,
+        strategy: Default::default(),
     };
     let all_recommendations = bs_core::rank_upgrades(&loaded.profile, &meta, &config)?;
     let total_owned_steps = all_recommendations.len();

@@ -174,6 +174,40 @@ pub enum UpgradeStepKind {
     MissingGears,
     MissingHyperCharge,
     Buffies,
+    RankedReady,
+}
+
+/// Ranking strategy for upgrade recommendations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpgradeStrategy {
+    /// Legacy resource-efficiency ranking.
+    #[default]
+    ResourceEfficiency,
+    /// Ranked-focused readiness ranking.
+    RankedEfficiency,
+}
+
+/// Ranked readiness coverage for one mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeCoverage {
+    pub mode: String,
+    /// Distinct owned P11 brawlers appearing on this mode's Ranked maps.
+    pub ready_p11_count: usize,
+    pub total_ranked_maps: usize,
+}
+
+/// Summary of an account's readiness across the Ranked map pool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RankedReadinessSummary {
+    /// Total owned brawlers at Power 11 or above.
+    pub p11_count: usize,
+    /// Target number of Power 11 brawlers for Diamond-ranked play.
+    pub diamond_target: usize,
+    /// Number of Ranked modes with at least one ready P11 brawler.
+    pub modes_covered: usize,
+    pub total_ranked_modes: usize,
+    pub mode_coverage: Vec<ModeCoverage>,
 }
 
 /// Weights, optional budgets, and toggles for upgrade ranking.
@@ -192,6 +226,8 @@ pub struct UpgradeConfig {
     pub include_unrated: bool,
     #[serde(default = "default_unrated_score")]
     pub unrated_score: f64,
+    #[serde(default)]
+    pub strategy: UpgradeStrategy,
 }
 
 impl Default for UpgradeConfig {
@@ -204,6 +240,7 @@ impl Default for UpgradeConfig {
             include_buffies: true,
             include_unrated: true,
             unrated_score: default_unrated_score(),
+            strategy: UpgradeStrategy::ResourceEfficiency,
         }
     }
 }
@@ -243,6 +280,10 @@ pub struct UpgradeRecommendation {
     pub milestone_gain: f64,
     pub roi_score: f64,
     pub affordable_now: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
+    #[serde(default)]
+    pub ranked_maps_strong: usize,
 }
 
 /// A brawler pick for a map/mode.
@@ -304,7 +345,7 @@ pub struct ModeRankedSummary {
 mod tests {
     use super::*;
     use serde::de::value::{
-        Error, F64Deserializer, MapDeserializer, SeqDeserializer, StrDeserializer,
+        BoolDeserializer, Error, F64Deserializer, MapDeserializer, SeqDeserializer, StrDeserializer,
     };
     use serde::de::{Deserialize, Deserializer, IntoDeserializer, Visitor};
     use serde::forward_to_deserialize_any;
@@ -315,6 +356,7 @@ mod tests {
     enum LegacyValue {
         Str(&'static str),
         F64(f64),
+        Bool(bool),
         Seq(Vec<LegacyValue>),
         Map(Vec<(&'static str, LegacyValue)>),
     }
@@ -322,6 +364,7 @@ mod tests {
     enum LegacyDeserializer {
         Str(StrDeserializer<'static, Error>),
         F64(F64Deserializer<Error>),
+        Bool(BoolDeserializer<Error>),
         Seq(SeqDeserializer<std::vec::IntoIter<LegacyValue>, Error>),
         Map(MapDeserializer<'static, std::vec::IntoIter<(&'static str, LegacyValue)>, Error>),
     }
@@ -333,6 +376,7 @@ mod tests {
             match self {
                 Self::Str(value) => LegacyDeserializer::Str(value.into_deserializer()),
                 Self::F64(value) => LegacyDeserializer::F64(value.into_deserializer()),
+                Self::Bool(value) => LegacyDeserializer::Bool(BoolDeserializer::new(value)),
                 Self::Seq(values) => {
                     LegacyDeserializer::Seq(SeqDeserializer::new(values.into_iter()))
                 }
@@ -353,6 +397,7 @@ mod tests {
             match self {
                 Self::Str(deserializer) => deserializer.deserialize_any(visitor),
                 Self::F64(deserializer) => deserializer.deserialize_any(visitor),
+                Self::Bool(deserializer) => deserializer.deserialize_any(visitor),
                 Self::Seq(deserializer) => deserializer.deserialize_any(visitor),
                 Self::Map(deserializer) => deserializer.deserialize_any(visitor),
             }
@@ -370,6 +415,7 @@ mod tests {
             match self {
                 Self::Str(deserializer) => deserializer.deserialize_enum(name, variants, visitor),
                 Self::F64(deserializer) => deserializer.deserialize_enum(name, variants, visitor),
+                Self::Bool(deserializer) => deserializer.deserialize_enum(name, variants, visitor),
                 Self::Seq(deserializer) => deserializer.deserialize_enum(name, variants, visitor),
                 Self::Map(deserializer) => deserializer.deserialize_enum(name, variants, visitor),
             }
@@ -420,5 +466,30 @@ mod tests {
         assert_eq!(catalog.maps.len(), 1);
         assert!(!catalog.maps[0].in_ranked);
         assert_eq!(catalog.maps[0].map_name, "Legacy Map");
+    }
+
+    #[test]
+    fn legacy_upgrade_config_without_strategy_defaults_to_resource_efficiency() {
+        let value = LegacyValue::Map(vec![
+            ("coin_weight", LegacyValue::F64(1.0)),
+            ("pp_weight", LegacyValue::F64(2.0)),
+            ("include_buffies", LegacyValue::Bool(true)),
+        ]);
+        let deserializer: LegacyDeserializer = value.into_deserializer();
+        let config = UpgradeConfig::deserialize(deserializer)
+            .expect("deserialize legacy upgrade config without strategy");
+
+        assert_eq!(config.strategy, UpgradeStrategy::ResourceEfficiency);
+        assert_eq!(config.coin_weight, 1.0);
+        assert_eq!(config.pp_weight, 2.0);
+        assert_eq!(config.owned_coins, None);
+        assert_eq!(config.owned_pp, None);
+        assert!(config.include_buffies);
+        assert!(config.include_unrated);
+        assert_eq!(config.unrated_score, 0.50);
+        assert_eq!(
+            UpgradeConfig::default().strategy,
+            UpgradeStrategy::ResourceEfficiency
+        );
     }
 }

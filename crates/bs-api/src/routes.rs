@@ -295,6 +295,7 @@ pub async fn player_plan(
         include_buffies,
         include_unrated,
         unrated_score: 0.5,
+        strategy: Default::default(),
     };
     let mut recommendations = rank_upgrades(&player, &state.meta, &config)?;
     let total_steps = recommendations.len();

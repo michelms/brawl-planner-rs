@@ -18,4 +18,4 @@ pub use map_picker::{
 };
 pub use model::*;
 pub use tag::{encode_tag_for_url, normalize_player_tag};
-pub use upgrade::{rank_upgrades, validate_meta_catalog};
+pub use upgrade::{rank_upgrades, ranked_readiness_summary, validate_meta_catalog};
