@@ -116,9 +116,10 @@ class _EventCard extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: (event.inMeta ? kOk : kMuted).withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(7),
+                  borderRadius: BorderRadius.circular(999),
                   border: Border.all(
                     color: (event.inMeta ? kOk : kMuted).withValues(alpha: 0.4),
+                    width: 1,
                   ),
                 ),
                 child: Text(
@@ -126,7 +127,7 @@ class _EventCard extends StatelessWidget {
                   style: TextStyle(
                     color: event.inMeta ? kOk : kMuted,
                     fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
@@ -135,7 +136,11 @@ class _EventCard extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             event.mode,
-            style: const TextStyle(color: kAccent, fontSize: 12),
+            style: const TextStyle(
+              color: kCyan,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
           ),
           const SizedBox(height: 6),
           if (event.windows.isEmpty)

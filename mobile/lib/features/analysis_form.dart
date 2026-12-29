@@ -115,7 +115,10 @@ class _AnalysisFormState extends ConsumerState<AnalysisForm> {
                             SizedBox(
                               width: 14,
                               height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: kAccentInk,
+                              ),
                             ),
                             SizedBox(width: 8),
                             Text('Analyzing…'),

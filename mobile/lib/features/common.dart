@@ -3,15 +3,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/providers.dart';
 
-const Color kBg = Color(0xFF0A101D);
-const Color kSurface = Color(0xFF111A2C);
-const Color kSurfaceRaised = Color(0xFF16233A);
-const Color kBorder = Color(0xFF1E2E4A);
-const Color kInk = Color(0xFFE8EEF7);
-const Color kMuted = Color(0xFF93A6C4);
+const Color kBg = Color(0xFF080D1A);
+const Color kSurface = Color(0xFF10182B);
+const Color kSurfaceRaised = Color(0xFF16213A);
+const Color kSurfaceDeep = Color(0xFF0A1222);
+const Color kBorder = Color(0xFF1F2F50);
+const Color kInk = Color(0xFFEAF1FC);
+const Color kMuted = Color(0xFF9BB0D0);
 const Color kAccent = Color(0xFF5B9BF8);
+const Color kAccentInk = Color(0xFF06101F);
+const Color kCyan = Color(0xFF7DD3FC);
+const Color kGold = Color(0xFFF5B700);
 const Color kOk = Color(0xFF43C59E);
-const Color kSave = Color(0xFFF4B860);
+const Color kSave = kGold;
 const Color kDanger = Color(0xFFF27C8D);
 
 String milestoneLabel(String step) {
@@ -51,6 +55,132 @@ String initialsFor(String name) {
   return (parts[0].substring(0, 1) + parts[1].substring(0, 1)).toUpperCase();
 }
 
+class HeroBanner extends ConsumerWidget {
+  const HeroBanner({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final health = ref.watch(healthProvider);
+    final status = health.when(
+      loading: () => 'Loading catalog…',
+      error: (error, stackTrace) => 'Ranked planner · Fan companion',
+      data: (response) {
+        final season = response.rankedSeason;
+        final ranked = season != null
+            ? 'Season $season Ranked'
+            : '${response.rankedMapCount} Ranked maps';
+        return '$ranked · ${response.metaBrawlerCount} brawlers · ${response.metaMapCount} maps';
+      },
+    );
+    return Container(
+      key: const Key('hero_banner'),
+      height: 124,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: kBorder, width: 1),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.35),
+            blurRadius: 24,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Image.asset(
+            'assets/images/hero_banner.jpg',
+            fit: BoxFit.cover,
+            alignment: const Alignment(0, -0.56),
+            errorBuilder: (context, error, stackTrace) => const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[kSurfaceRaised, kBg],
+                ),
+              ),
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const <double>[0.0, 0.36, 0.64, 0.84, 1.0],
+                colors: <Color>[
+                  kBg.withValues(alpha: 0.04),
+                  kBg.withValues(alpha: 0.16),
+                  kBg.withValues(alpha: 0.72),
+                  kBg.withValues(alpha: 0.94),
+                  kBg,
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 10,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Text(
+                  'BRAWL PLANNER',
+                  style: TextStyle(
+                    color: kCyan,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 2.2,
+                    shadows: <Shadow>[
+                      Shadow(color: Colors.black87, blurRadius: 10),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: kBg.withValues(alpha: 0.66),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: kCyan.withValues(alpha: 0.30),
+                      width: 1,
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.30),
+                        blurRadius: 12,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    status,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFDCE9FC),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class SurfaceCard extends StatelessWidget {
   const SurfaceCard({
     super.key,
@@ -66,9 +196,20 @@ class SurfaceCard extends StatelessWidget {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: kSurface,
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[Color(0xFF18243D), kSurface],
+        ),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kBorder),
+        border: Border.all(color: kBorder, width: 1),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.26),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+          ),
+        ],
       ),
       child: child,
     );
@@ -87,7 +228,7 @@ class ErrorBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: kDanger.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: kDanger.withValues(alpha: 0.45)),
+        border: Border.all(color: kDanger.withValues(alpha: 0.45), width: 1),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -126,13 +267,13 @@ class EmptyTabState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(icon, size: 40, color: kMuted),
+            Icon(icon, size: 40, color: kCyan.withValues(alpha: 0.82)),
             const SizedBox(height: 10),
             Text(
               title,
               style: const TextStyle(
                 fontSize: 16,
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w800,
                 color: kInk,
               ),
             ),
@@ -152,13 +293,13 @@ class EmptyTabState extends StatelessWidget {
 Color tierColor(String tier) {
   switch (tier.toUpperCase()) {
     case 'S':
-      return kSave;
+      return kGold;
     case 'A':
-      return const Color(0xFFB07CFF);
+      return const Color(0xFFB79CFF);
     case 'B':
-      return kAccent;
+      return kCyan;
     case 'C':
-      return kOk;
+      return const Color(0xFFA8B9D6);
     default:
       return kMuted;
   }
@@ -171,21 +312,28 @@ class TierBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = tierColor(tier);
+    final normalized = tier.trim().toUpperCase();
+    final color = tierColor(normalized);
     return Container(
-      width: 24,
+      constraints: const BoxConstraints(minWidth: 26),
       height: 24,
       alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: color),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.65), width: 1),
+        boxShadow: normalized == 'S'
+            ? <BoxShadow>[
+                BoxShadow(color: kGold.withValues(alpha: 0.18), blurRadius: 10),
+              ]
+            : null,
       ),
       child: Text(
-        tier.toUpperCase(),
+        normalized,
         style: TextStyle(
           color: color,
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: FontWeight.w800,
         ),
       ),
@@ -211,14 +359,14 @@ class BrawlerPortrait extends ConsumerWidget {
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: kSurfaceRaised,
+        color: kSurfaceDeep,
         borderRadius: BorderRadius.circular(size * 0.24),
-        border: Border.all(color: kBorder),
+        border: Border.all(color: kBorder, width: 1),
       ),
       child: Text(
         initialsFor(name),
         style: TextStyle(
-          color: kAccent,
+          color: kCyan,
           fontWeight: FontWeight.w800,
           fontSize: size * 0.32,
         ),

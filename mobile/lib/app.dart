@@ -10,15 +10,18 @@ import 'features/upgrade_order_tab.dart';
 ThemeData buildDarkTheme() {
   const scheme = ColorScheme.dark(
     primary: kAccent,
-    onPrimary: Color(0xFF07111F),
-    secondary: kSave,
-    onSecondary: Color(0xFF07111F),
+    onPrimary: kAccentInk,
+    secondary: kCyan,
+    onSecondary: kAccentInk,
+    tertiary: kGold,
+    onTertiary: Color(0xFF1A1300),
     surface: kSurface,
     onSurface: kInk,
     error: kDanger,
-    onError: Color(0xFF07111F),
+    onError: kAccentInk,
     outline: kBorder,
   );
+  const inputRadius = BorderRadius.all(Radius.circular(10));
   return ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
@@ -28,51 +31,95 @@ ThemeData buildDarkTheme() {
       backgroundColor: kBg,
       foregroundColor: kInk,
       elevation: 0,
+      scrolledUnderElevation: 0,
+      surfaceTintColor: Colors.transparent,
       centerTitle: false,
+      titleTextStyle: TextStyle(
+        color: kInk,
+        fontSize: 20,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.3,
+      ),
     ),
     cardTheme: CardThemeData(
       color: kSurface,
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: kBorder),
+        side: const BorderSide(color: kBorder, width: 1),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: kSurfaceRaised,
+      fillColor: kSurfaceDeep,
       isDense: true,
       labelStyle: const TextStyle(color: kMuted),
-      hintStyle: const TextStyle(color: kMuted),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: kBorder),
+      floatingLabelStyle: const TextStyle(color: kGold),
+      hintStyle: TextStyle(color: kMuted.withValues(alpha: 0.72)),
+      enabledBorder: const OutlineInputBorder(
+        borderRadius: inputRadius,
+        borderSide: BorderSide(color: kBorder, width: 1),
       ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: kAccent),
+      focusedBorder: const OutlineInputBorder(
+        borderRadius: inputRadius,
+        borderSide: BorderSide(color: kGold, width: 1.5),
       ),
-      errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: kDanger),
+      errorBorder: const OutlineInputBorder(
+        borderRadius: inputRadius,
+        borderSide: BorderSide(color: kDanger, width: 1),
       ),
-      focusedErrorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: kDanger),
+      focusedErrorBorder: const OutlineInputBorder(
+        borderRadius: inputRadius,
+        borderSide: BorderSide(color: kDanger, width: 1.5),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: kAccent,
-        foregroundColor: const Color(0xFF07111F),
+        foregroundColor: kAccentInk,
+        disabledBackgroundColor: kSurfaceRaised,
+        disabledForegroundColor: kMuted,
+        elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
       ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: kCyan),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(foregroundColor: kMuted),
+    ),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      color: kAccent,
+      linearTrackColor: kSurfaceDeep,
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((states) {
+        return states.contains(WidgetState.selected) ? Colors.white : kMuted;
+      }),
+      trackColor: WidgetStateProperty.resolveWith((states) {
+        return states.contains(WidgetState.selected) ? kAccent : kSurfaceRaised;
+      }),
+      trackOutlineColor: WidgetStateProperty.all(kBorder),
+    ),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: kGold,
+      selectionColor: kAccent.withValues(alpha: 0.35),
+      selectionHandleColor: kCyan,
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: kSurface,
-      indicatorColor: kAccent.withValues(alpha: 0.20),
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      indicatorColor: kCyan.withValues(alpha: 0.16),
+      iconTheme: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return IconThemeData(color: selected ? kCyan : kMuted, size: 24);
+      }),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return TextStyle(

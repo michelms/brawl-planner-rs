@@ -50,8 +50,10 @@ class UpgradeOrderTab extends ConsumerWidget {
     }
     if (state.errorMessage != null && state.plan == null) {
       return ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
         children: <Widget>[
+          const HeroBanner(),
+          const SizedBox(height: 10),
           ErrorBanner(message: state.errorMessage!),
           const SizedBox(height: 8),
           const Text(
@@ -64,10 +66,18 @@ class UpgradeOrderTab extends ConsumerWidget {
     final plan = state.plan;
     if (plan == null) {
       return const SingleChildScrollView(
-        child: EmptyTabState(
-          icon: Icons.trending_up,
-          title: 'Ready to plan',
-          message: 'Enter a player tag and tap Analyze Account.',
+        padding: EdgeInsets.fromLTRB(12, 10, 12, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            HeroBanner(),
+            SizedBox(height: 12),
+            EmptyTabState(
+              icon: Icons.trending_up,
+              title: 'Ready to plan',
+              message: 'Enter a player tag and tap Analyze Account.',
+            ),
+          ],
         ),
       );
     }
@@ -82,6 +92,8 @@ class UpgradeOrderTab extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          const HeroBanner(),
+          const SizedBox(height: 10),
           _PlanHeader(plan: plan),
           if (readiness != null)
             Padding(
@@ -135,25 +147,104 @@ class _StrategyToggleCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          SegmentedButton<UpgradeStrategy>(
-            segments: const <ButtonSegment<UpgradeStrategy>>[
-              ButtonSegment<UpgradeStrategy>(
-                value: UpgradeStrategy.resourceEfficiency,
-                label: Text('Resource'),
-              ),
-              ButtonSegment<UpgradeStrategy>(
-                value: UpgradeStrategy.rankedEfficiency,
-                label: Text('Ranked'),
-              ),
-            ],
-            selected: <UpgradeStrategy>{strategy},
-            onSelectionChanged: (selection) {
-              if (selection.isEmpty) return;
-              onChanged(selection.first);
-            },
-            showSelectedIcon: false,
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: kSurfaceDeep,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: kBorder, width: 1),
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: _StrategyOption(
+                    label: 'Resource',
+                    selected: strategy == UpgradeStrategy.resourceEfficiency,
+                    accent: kAccent,
+                    foreground: kAccentInk,
+                    onTap: () => onChanged(UpgradeStrategy.resourceEfficiency),
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: _StrategyOption(
+                    label: 'Ranked',
+                    selected: strategy == UpgradeStrategy.rankedEfficiency,
+                    accent: kGold,
+                    foreground: const Color(0xFF1A1300),
+                    onTap: () => onChanged(UpgradeStrategy.rankedEfficiency),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _StrategyOption extends StatelessWidget {
+  const _StrategyOption({
+    required this.label,
+    required this.selected,
+    required this.accent,
+    required this.foreground,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final Color accent;
+  final Color foreground;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              gradient: selected
+                  ? LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[
+                        Color.lerp(accent, Colors.white, 0.18)!,
+                        accent,
+                      ],
+                    )
+                  : null,
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: selected
+                  ? <BoxShadow>[
+                      BoxShadow(
+                        color: accent.withValues(alpha: 0.28),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: selected ? foreground : kMuted,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -177,8 +268,28 @@ class _RankedReadinessCard extends StatelessWidget {
     final totalModes = summary.totalRankedModes > 0
         ? summary.totalRankedModes
         : _rankedModes.length;
-    return SurfaceCard(
+    return Container(
       padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            kGold.withValues(alpha: 0.08),
+            kCyan.withValues(alpha: 0.05),
+            kSurfaceRaised.withValues(alpha: 0.78),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: kGold.withValues(alpha: 0.32), width: 1),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.22),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -189,41 +300,37 @@ class _RankedReadinessCard extends StatelessWidget {
                   'Ranked Readiness',
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: kInk,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.4,
+                    color: Color(0xFFF8D772),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: kAccent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(7),
-                  border: Border.all(color: kAccent.withValues(alpha: 0.4)),
+                  color: kGold.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: kGold.withValues(alpha: 0.45),
+                    width: 1,
+                  ),
                 ),
                 child: Text(
                   '$p11 / $target Power 11',
                   style: const TextStyle(
-                    color: kAccent,
+                    color: kGold,
                     fontSize: 11,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 6,
-              backgroundColor: kSurfaceRaised,
-              color: kAccent,
-            ),
-          ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 9),
+          _ReadinessProgressBar(progress: progress),
+          const SizedBox(height: 7),
           Text(
             '${summary.modesCovered} / $totalModes modes covered',
             style: const TextStyle(color: kMuted, fontSize: 11),
@@ -246,6 +353,48 @@ class _RankedReadinessCard extends StatelessWidget {
   }
 }
 
+class _ReadinessProgressBar extends StatelessWidget {
+  const _ReadinessProgressBar({required this.progress});
+
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = progress.clamp(0.0, 1.0).toDouble();
+    return Container(
+      height: 10,
+      padding: const EdgeInsets.all(1.5),
+      decoration: BoxDecoration(
+        color: kSurfaceDeep,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: kBorder, width: 1),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(999),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                widthFactor: value,
+                heightFactor: 1,
+                child: const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: <Color>[kCyan, kAccent, kGold],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ModeCoverageChip extends StatelessWidget {
   const _ModeCoverageChip({required this.label, required this.readyCount});
 
@@ -255,14 +404,16 @@ class _ModeCoverageChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final covered = readyCount >= 1;
-    final color = covered ? kOk : kMuted;
+    final color = covered ? kCyan : kMuted;
+    final textColor = covered ? const Color(0xFFBFE9FF) : kMuted;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: covered ? 0.16 : 0.10),
-        borderRadius: BorderRadius.circular(9),
+        color: color.withValues(alpha: covered ? 0.14 : 0.08),
+        borderRadius: BorderRadius.circular(999),
         border: Border.all(
-          color: color.withValues(alpha: covered ? 0.55 : 0.30),
+          color: color.withValues(alpha: covered ? 0.42 : 0.30),
+          width: 1,
         ),
       ),
       child: Row(
@@ -271,7 +422,7 @@ class _ModeCoverageChip extends StatelessWidget {
           Text(
             label,
             style: TextStyle(
-              color: color,
+              color: textColor,
               fontSize: 10.5,
               fontWeight: FontWeight.w700,
             ),
@@ -286,7 +437,7 @@ class _ModeCoverageChip extends StatelessWidget {
             child: Text(
               '$readyCount',
               style: TextStyle(
-                color: color,
+                color: textColor,
                 fontSize: 10,
                 fontWeight: FontWeight.w800,
               ),
@@ -314,12 +465,16 @@ class _PlanHeader extends StatelessWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Text(
-                  player.name.isEmpty ? 'Unknown player' : player.name,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    color: kInk,
+                Flexible(
+                  child: Text(
+                    player.name.isEmpty ? 'Unknown player' : player.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: kInk,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -367,9 +522,9 @@ class _SummaryChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: kSurfaceRaised,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: kBorder),
+        color: kSurfaceDeep.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: kBorder, width: 1),
       ),
       child: Text(label, style: const TextStyle(color: kMuted, fontSize: 11)),
     );
@@ -422,20 +577,27 @@ class _RecommendationCard extends StatelessWidget {
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        recommendation.brawlerName,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: kInk,
-                        ),
+                    Expanded(
+                      child: Row(
+                        children: <Widget>[
+                          Flexible(
+                            child: Text(
+                              recommendation.brawlerName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: kInk,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          TierBadge(tier: recommendation.tier),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    TierBadge(tier: recommendation.tier),
-                    const Spacer(),
+                    const SizedBox(width: 6),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 7,
@@ -445,11 +607,12 @@ class _RecommendationCard extends StatelessWidget {
                         color: (affordable ? kOk : kDanger).withValues(
                           alpha: 0.14,
                         ),
-                        borderRadius: BorderRadius.circular(7),
+                        borderRadius: BorderRadius.circular(999),
                         border: Border.all(
                           color: (affordable ? kOk : kDanger).withValues(
                             alpha: 0.55,
                           ),
+                          width: 1,
                         ),
                       ),
                       child: Text(
@@ -457,7 +620,7 @@ class _RecommendationCard extends StatelessWidget {
                         style: TextStyle(
                           color: affordable ? kOk : kDanger,
                           fontSize: 11,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
@@ -520,14 +683,14 @@ class _ReasonChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: kAccent.withValues(alpha: 0.12),
+        color: kCyan.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: kAccent.withValues(alpha: 0.34)),
+        border: Border.all(color: kCyan.withValues(alpha: 0.34), width: 1),
       ),
       child: Text(
         label,
         style: const TextStyle(
-          color: kAccent,
+          color: kCyan,
           fontSize: 10.5,
           fontWeight: FontWeight.w700,
         ),
@@ -548,10 +711,17 @@ class _DetailPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: color.withValues(alpha: 0.30)),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.30), width: 1),
       ),
-      child: Text(label, style: TextStyle(color: color, fontSize: 11)),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     );
   }
 }

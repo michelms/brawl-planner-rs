@@ -699,6 +699,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('home hero banner renders asset cleanly at 360dp', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final client = _FakeBsApiClient();
+    await _pumpApp(tester, client: client);
+
+    final heroFinder = find.byWidgetPredicate((widget) {
+      if (widget is! Image) return false;
+      final image = widget.image;
+      return image is AssetImage &&
+          image.assetName == 'assets/images/hero_banner.jpg';
+    });
+    expect(heroFinder, findsOneWidget);
+    final heroImage = tester.widget<Image>(heroFinder);
+    expect(heroImage.fit, BoxFit.cover);
+    expect(heroImage.alignment, const Alignment(0, -0.56));
+    expect(find.text('BRAWL PLANNER'), findsOneWidget);
+    expect(find.textContaining('Season 52 Ranked'), findsOneWidget);
+    expect(find.textContaining('111 brawlers'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await _analyze(tester);
+    expect(find.text('CanaryPlayer'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shows a safe message when the API fails', (tester) async {
     final client = _FakeBsApiClient(failPlan: true);
     await _pumpApp(tester, client: client);
