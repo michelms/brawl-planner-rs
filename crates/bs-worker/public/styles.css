@@ -362,14 +362,60 @@ select:focus {
 }
 
 .maps-toolbar {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1rem;
   margin-bottom: 1rem;
 }
 
 .compact-field {
   max-width: 240px;
+}
+
+.chip-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.chip-group-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.chip-button {
+  min-height: 2.1rem;
+  padding: 0.32rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.chip-button:hover {
+  border-color: var(--accent);
+}
+
+.chip-button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.chip-button:focus-visible {
+  outline: 2px solid #5B9BF8;
+  outline-offset: 2px;
 }
 
 .empty-state {
@@ -651,6 +697,119 @@ select:focus {
   font-size: 0.78rem;
 }
 
+.pick-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pill.neutral {
+  background: rgba(147, 166, 196, 0.14);
+  color: var(--muted);
+  border: 1px solid rgba(147, 166, 196, 0.3);
+}
+
+.warning-callout {
+  border: 1px solid rgba(244, 184, 96, 0.45);
+  background: rgba(244, 184, 96, 0.12);
+  color: #FFD18A;
+  border-radius: 10px;
+  padding: 0.6rem 0.7rem;
+}
+
+.warning-title {
+  margin: 0 0 0.3rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.warning-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+}
+
+.unowned-picks {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.mode-summary-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.mode-summary-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.6rem;
+}
+
+.mode-summary-card {
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.mode-summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mode-summary-title {
+  font-weight: 800;
+  font-size: 0.88rem;
+}
+
+.mode-summary-count {
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.mode-pick-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.mode-pick-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+}
+
+.mode-pick-name {
+  font-weight: 700;
+}
+
+.mode-pick-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .window-list {
   margin: 0.55rem 0 0;
   padding: 0;
@@ -710,15 +869,9 @@ select:focus {
     grid-column: 1 / -1;
   }
 
-  .maps-toolbar {
-    grid-template-columns: auto auto;
-    align-items: end;
-    justify-content: start;
-    gap: 1rem;
-  }
-
   .map-list,
-  .event-list {
+  .event-list,
+  .mode-summary-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 

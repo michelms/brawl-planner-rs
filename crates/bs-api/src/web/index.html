@@ -88,15 +88,24 @@
 
       <section id="panel-maps" class="tab-panel is-hidden" role="tabpanel" aria-labelledby="tab-button-maps" hidden>
         <div class="maps-toolbar">
-          <div class="field compact-field">
-            <label for="mode-filter">Mode</label>
-            <select id="mode-filter" name="mode">
-              <option value="">All modes</option>
-              <option value="gemGrab">Gem Grab</option>
-              <option value="brawlBall">Brawl Ball</option>
-              <option value="knockout">Knockout</option>
-              <option value="hotZone">Hot Zone</option>
-            </select>
+          <div class="chip-group" role="group" aria-label="Map pool">
+            <span class="chip-group-label">Pool</span>
+            <div class="chip-row">
+              <button class="chip-button active" type="button" data-pool="ranked" aria-pressed="true">Ranked</button>
+              <button class="chip-button" type="button" data-pool="all" aria-pressed="false">All Maps</button>
+            </div>
+          </div>
+          <div class="chip-group" role="group" aria-label="Mode filter">
+            <span class="chip-group-label">Mode</span>
+            <div class="chip-row">
+              <button class="chip-button active" type="button" data-mode="" aria-pressed="true">All Modes</button>
+              <button class="chip-button" type="button" data-mode="gemGrab" aria-pressed="false">Gem Grab</button>
+              <button class="chip-button" type="button" data-mode="brawlBall" aria-pressed="false">Brawl Ball</button>
+              <button class="chip-button" type="button" data-mode="heist" aria-pressed="false">Heist</button>
+              <button class="chip-button" type="button" data-mode="bounty" aria-pressed="false">Bounty</button>
+              <button class="chip-button" type="button" data-mode="hotZone" aria-pressed="false">Hot Zone</button>
+              <button class="chip-button" type="button" data-mode="knockout" aria-pressed="false">Knockout</button>
+            </div>
           </div>
           <div class="field toggle-field">
             <label for="active-only">Active Only</label>

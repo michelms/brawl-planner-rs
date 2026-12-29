@@ -11,13 +11,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bs_core::{MetaCatalog, PlayerProfile, UpgradeConfig};
+use bs_core::{MapPool, MetaCatalog, PlayerProfile, UpgradeConfig};
 use bs_data::{
     BrawlApiClient, BrawlApiClientConfig, BrawlClient, BrawlClientConfig, BrawlerInfoDto,
     DataError, EventRotationItemDto, load_meta_catalog, normalize_brawler_name,
     parse_brawlers_json, parse_events_rotation_json,
 };
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::env::{
     ALLOWED_ORIGINS_ENV, API_BASE_URL_ENV, API_KEY_ENV, DEFAULT_API_BASE_URL, EnvLoadError,
@@ -125,6 +125,21 @@ struct PlanArgs {
     top: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum PoolArg {
+    All,
+    Ranked,
+}
+
+impl From<PoolArg> for MapPool {
+    fn from(value: PoolArg) -> Self {
+        match value {
+            PoolArg::All => Self::All,
+            PoolArg::Ranked => Self::Ranked,
+        }
+    }
+}
+
 #[derive(Debug, Args)]
 struct MapsArgs {
     #[command(flatten)]
@@ -137,6 +152,10 @@ struct MapsArgs {
     /// Offline player JSON fixture (no API key required).
     #[arg(long)]
     player_json: Option<PathBuf>,
+
+    /// Map pool to evaluate (all or ranked).
+    #[arg(long, value_enum, default_value = "all")]
+    pool: PoolArg,
 
     /// Optional case-insensitive mode filter (for example gemGrab).
     #[arg(long)]
@@ -566,19 +585,27 @@ async fn run_maps(args: MapsArgs) -> Result<(), CliError> {
         active_event_flag = Some(true);
     }
 
-    if let Some(mode_filter) = &args.mode {
-        let needle = mode_filter.trim();
-        selected_maps.retain(|map| map.mode.eq_ignore_ascii_case(needle));
-    }
-
+    let pool = MapPool::from(args.pool);
     let filtered_meta = MetaCatalog {
-        ranked_season: None,
+        ranked_season: meta.ranked_season,
         brawlers: meta.brawlers.clone(),
         maps: selected_maps,
     };
 
-    let recommendations =
-        bs_core::recommend_by_map_mode(&loaded.profile, &filtered_meta, args.top)?;
+    let recommendations = bs_core::recommend_by_map_mode_with_pool(
+        &loaded.profile,
+        &filtered_meta,
+        args.mode.as_deref(),
+        args.top,
+        pool,
+    )?;
+    let mut mode_summaries = bs_core::summarize_modes(&loaded.profile, &filtered_meta, pool, 5)?;
+    if let Some(mode_filter) = &args.mode {
+        let needle = mode_filter.trim();
+        if !needle.is_empty() {
+            mode_summaries.retain(|summary| summary.mode.eq_ignore_ascii_case(needle));
+        }
+    }
     let maps = recommendations
         .into_iter()
         .map(|recommendation| MapReportEntry {
@@ -593,6 +620,8 @@ async fn run_maps(args: MapsArgs) -> Result<(), CliError> {
         meta_path: args.common.meta.display().to_string(),
         active_only: args.active_only,
         mode_filter: args.mode.clone(),
+        pool,
+        mode_summaries,
         maps,
     };
 

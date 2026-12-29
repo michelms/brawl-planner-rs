@@ -11,8 +11,26 @@ const STEP_LABELS = {
   Buffies: "Add Buffies",
 };
 
-const state = { tag: null, health: null, metadata: {} };
+const state = {
+  tag: null,
+  health: null,
+  metadata: {},
+  mapsPool: "ranked",
+  mapsMode: "",
+};
 const failedIconIds = new Set();
+const MODE_LABELS = {
+  gemGrab: "Gem Grab",
+  brawlBall: "Brawl Ball",
+  heist: "Heist",
+  bounty: "Bounty",
+  hotZone: "Hot Zone",
+  knockout: "Knockout",
+};
+
+function modeLabel(mode) {
+  return MODE_LABELS[mode] || String(mode || "");
+}
 
 function byId(id) {
   return document.getElementById(id);
@@ -259,8 +277,13 @@ function pickCard(pick, statusClass, statusText, isUnlock) {
   const card = el("article", isUnlock ? "pick-card unlock" : "pick-card");
   const header = el("div", "pick-header");
   const identity = createBrawlerIdentity(pick.brawler_name, pick.brawler_id, true);
-  const pill = badge(`pill ${statusClass}`, statusText);
-  header.replaceChildren(identity, pill);
+  const tier = String(pick.my_tier || "D");
+  const badges = el("div", "pick-badges");
+  badges.replaceChildren(
+    badge(`tier-badge tier-${tier}`, `My Tier ${tier}`),
+    badge(`pill ${statusClass}`, statusText)
+  );
+  header.replaceChildren(identity, badges);
   const stats = el(
     "p",
     "pick-stats",
@@ -270,14 +293,88 @@ function pickCard(pick, statusClass, statusText, isUnlock) {
   return card;
 }
 
+function warningCallout(warnings) {
+  const callout = el("div", "warning-callout");
+  const title = el("p", "warning-title", "Underleveled Top Pick");
+  const list = el("ul", "warning-list");
+  const items = warnings.map((warning) => {
+    const message = warning && typeof warning.message === "string"
+      ? warning.message
+      : `${warning && warning.brawler_name ? warning.brawler_name : "Unknown brawler"} · Power ${warning && warning.current_power !== undefined ? warning.current_power : "?"}`;
+    return el("li", "", message);
+  });
+  list.replaceChildren(...items);
+  callout.replaceChildren(title, list);
+  return callout;
+}
+
+function unownedPicksLine(unowned) {
+  if (!Array.isArray(unowned) || !unowned.length) {
+    return null;
+  }
+  const names = unowned
+    .filter((pick) => pick && pick.brawler_name)
+    .map((pick) => `${pick.brawler_name} (${Math.round(Number(pick.score || 0) * 100)}%)`);
+  if (!names.length) {
+    return null;
+  }
+  return el("p", "unowned-picks", `Unowned top picks: ${names.join(" · ")}`);
+}
+
+function renderModeSummaries(summaries) {
+  const section = el("section", "mode-summary-strip");
+  const heading = el("p", "group-title", "Best in Mode");
+  const list = el("div", "mode-summary-list");
+  const cards = summaries.map((summary) => {
+    const card = el("article", "mode-summary-card");
+    const header = el("div", "mode-summary-header");
+    const title = el("span", "mode-summary-title", modeLabel(summary.mode));
+    const count = el("span", "mode-summary-count", `${summary.map_count} maps`);
+    header.replaceChildren(title, count);
+
+    const picks = el("ul", "mode-pick-list");
+    const topPicks = Array.isArray(summary.top_picks) ? summary.top_picks : [];
+    const items = topPicks.map((pick) => {
+      const item = el("li", "mode-pick-item");
+      const name = el("span", "mode-pick-name", pick.brawler_name);
+      const badges = el("span", "mode-pick-badges");
+      if (pick.meta_tier) {
+        const tier = String(pick.meta_tier);
+        badges.append(badge(`tier-badge tier-${tier}`, tier));
+      }
+      if (pick.ranked_ready) {
+        badges.append(badge("pill ok", "P11 Ready"));
+      } else if (pick.owned_power !== null && pick.owned_power !== undefined) {
+        badges.append(badge("pill neutral", `Power ${pick.owned_power}`));
+      } else {
+        badges.append(badge("pill neutral", "Unowned"));
+      }
+      item.replaceChildren(name, badges);
+      return item;
+    });
+    picks.replaceChildren(...items);
+    card.replaceChildren(header, picks);
+    return card;
+  });
+  list.replaceChildren(...cards);
+  section.replaceChildren(heading, list);
+  return section;
+}
+
 function renderMaps(data) {
   const container = byId("maps-content");
   if (!container) {
     return;
   }
   const maps = Array.isArray(data.maps) ? data.maps : [];
+  const summaries = Array.isArray(data.mode_summaries) ? data.mode_summaries : [];
+  const nodes = [];
+  if (summaries.length) {
+    nodes.push(renderModeSummaries(summaries));
+  }
   if (!maps.length) {
-    container.replaceChildren(el("p", "empty-state", "No maps match the current filters."));
+    nodes.push(el("p", "empty-state", "No maps match the current filters."));
+    container.replaceChildren(...nodes);
     return;
   }
 
@@ -285,10 +382,11 @@ function renderMaps(data) {
     const card = el("article", "map-card");
     const header = el("div", "map-header");
     const title = el("h3", "map-title", map.map_name);
-    const mode = badge("mode-pill", map.mode);
+    const mode = badge("mode-pill", modeLabel(map.mode));
     header.replaceChildren(title, mode);
 
     const body = el("div", "map-body");
+    const bodyChildren = [];
     const readyGroup = el("div", "pick-group");
     const readyTitle = el("p", "group-title", "Ready now");
     const readyList = el("div", "pick-list");
@@ -300,7 +398,7 @@ function renderMaps(data) {
       readyList.replaceChildren(el("p", "empty-state", "No ready picks for this map."));
     }
     readyGroup.replaceChildren(readyTitle, readyList);
-    body.replaceChildren(readyGroup);
+    bodyChildren.push(readyGroup);
 
     if (map.upgrade_target) {
       const unlockGroup = el("div", "pick-group");
@@ -308,8 +406,18 @@ function renderMaps(data) {
       const unlockList = el("div", "pick-list");
       unlockList.replaceChildren(pickCard(map.upgrade_target, "unlock", "Unlock", true));
       unlockGroup.replaceChildren(unlockTitle, unlockList);
-      body.replaceChildren(readyGroup, unlockGroup);
+      bodyChildren.push(unlockGroup);
     }
+
+    const warnings = Array.isArray(map.underleveled_warnings) ? map.underleveled_warnings : [];
+    if (warnings.length) {
+      bodyChildren.push(warningCallout(warnings));
+    }
+    const unowned = unownedPicksLine(map.unowned_top_picks);
+    if (unowned) {
+      bodyChildren.push(unowned);
+    }
+    body.replaceChildren(...bodyChildren);
 
     card.replaceChildren(header, body);
     return card;
@@ -317,7 +425,8 @@ function renderMaps(data) {
 
   const list = el("div", "map-list");
   list.replaceChildren(...cards);
-  container.replaceChildren(list);
+  nodes.push(list);
+  container.replaceChildren(...nodes);
 }
 
 function renderActive(data) {
@@ -378,9 +487,9 @@ async function fetchPlan(tag) {
 
 async function fetchMaps(tag) {
   const params = new URLSearchParams();
-  const mode = byId("mode-filter").value;
-  if (mode) {
-    params.set("mode", mode);
+  params.set("pool", state.mapsPool === "all" ? "all" : "ranked");
+  if (state.mapsMode) {
+    params.set("mode", state.mapsMode);
   }
   params.set("top", "3");
   params.set("active_only", byId("active-only").checked ? "true" : "false");
@@ -507,7 +616,11 @@ async function loadHealth() {
     }
     const summary = byId("catalog-summary");
     if (summary) {
-      summary.textContent = `${data.meta_brawler_count} brawlers · ${data.meta_map_count} maps · cache ${data.player_cache_ttl_secs}s / ${data.events_cache_ttl_secs}s`;
+      const rankedMaps = Number(data.ranked_map_count || 0);
+      const rankedPart = data.ranked_season !== null && data.ranked_season !== undefined
+        ? `${rankedMaps} Ranked maps (Season ${data.ranked_season})`
+        : `${rankedMaps} Ranked maps`;
+      summary.textContent = `${data.meta_brawler_count} brawlers · ${data.meta_map_count} maps · ${rankedPart} · cache ${data.player_cache_ttl_secs}s / ${data.events_cache_ttl_secs}s`;
     }
   } catch (_) {
     const footer = byId("disclaimer-footer");
@@ -549,10 +662,28 @@ function init() {
     button.addEventListener("click", () => activateTab(button.dataset.tab));
   });
 
-  const modeFilter = byId("mode-filter");
-  if (modeFilter) {
-    modeFilter.addEventListener("change", refreshMaps);
-  }
+  document.querySelectorAll("[data-pool]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.mapsPool = button.dataset.pool === "all" ? "all" : "ranked";
+      document.querySelectorAll("[data-pool]").forEach((candidate) => {
+        const active = candidate.dataset.pool === state.mapsPool;
+        candidate.classList.toggle("active", active);
+        candidate.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      refreshMaps();
+    });
+  });
+  document.querySelectorAll("[data-mode]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.mapsMode = button.dataset.mode || "";
+      document.querySelectorAll("[data-mode]").forEach((candidate) => {
+        const active = (candidate.dataset.mode || "") === state.mapsMode;
+        candidate.classList.toggle("active", active);
+        candidate.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      refreshMaps();
+    });
+  });
   const activeOnly = byId("active-only");
   if (activeOnly) {
     activeOnly.addEventListener("change", refreshMaps);

@@ -691,6 +691,8 @@ async fn health_returns_disclaimer_and_catalog_counts() {
     assert_eq!(json["service"], "brawl-planner-rs");
     assert_eq!(json["meta_brawler_count"], expected_brawler_count);
     assert_eq!(json["meta_map_count"], expected_map_count);
+    assert_eq!(json["ranked_season"], 52);
+    assert_eq!(json["ranked_map_count"], 24);
     assert_eq!(json["player_cache_ttl_secs"], 180);
     assert_eq!(json["events_cache_ttl_secs"], 300);
     assert_eq!(json["disclaimer"], DISCLAIMER);
@@ -848,6 +850,246 @@ async fn maps_active_only_deduplicates_duplicate_event_slots() {
         "both active windows should be preserved"
     );
     assert_eq!(fake.events_calls.load(Ordering::SeqCst), 1);
+}
+
+fn ranked_api_catalog() -> MetaCatalog {
+    use bs_core::{MapModeMeta, MapPickScore};
+
+    MetaCatalog {
+        ranked_season: Some(52),
+        brawlers: vec![
+            BrawlerMeta {
+                name: "Spike".to_string(),
+                tier: MetaTier::S,
+                score: 0.95,
+                rated: true,
+            },
+            BrawlerMeta {
+                name: "Shelly".to_string(),
+                tier: MetaTier::A,
+                score: 0.80,
+                rated: true,
+            },
+            BrawlerMeta {
+                name: "Unowned".to_string(),
+                tier: MetaTier::B,
+                score: 0.60,
+                rated: true,
+            },
+        ],
+        maps: vec![
+            MapModeMeta {
+                in_ranked: true,
+                map_name: "Hard Rock Mine".to_string(),
+                mode: "gemGrab".to_string(),
+                picks: vec![
+                    MapPickScore {
+                        brawler_name: "Spike".to_string(),
+                        score: 0.80,
+                    },
+                    MapPickScore {
+                        brawler_name: "Shelly".to_string(),
+                        score: 0.96,
+                    },
+                    MapPickScore {
+                        brawler_name: "Unowned".to_string(),
+                        score: 0.99,
+                    },
+                ],
+            },
+            MapModeMeta {
+                in_ranked: false,
+                map_name: "Goldarm Gulch".to_string(),
+                mode: "bounty".to_string(),
+                picks: vec![MapPickScore {
+                    brawler_name: "Spike".to_string(),
+                    score: 0.90,
+                }],
+            },
+        ],
+    }
+}
+
+#[tokio::test]
+async fn maps_pool_ranked_filters_non_ranked_and_exposes_summaries_and_warnings() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(
+        test_state_with_catalog(fake.clone(), ranked_api_catalog()),
+        &[],
+        false,
+    );
+
+    let ranked_response = router
+        .clone()
+        .oneshot(request(
+            Method::GET,
+            "/api/v1/players/%23GG2UYR2/maps?pool=ranked",
+        ))
+        .await
+        .expect("ranked maps response");
+    assert_eq!(ranked_response.status(), StatusCode::OK);
+    let ranked_body = body_bytes(ranked_response).await;
+    let ranked: serde_json::Value = serde_json::from_slice(&ranked_body).expect("ranked maps JSON");
+
+    assert_eq!(ranked["pool"], "ranked");
+    assert_eq!(ranked["ranked_season"], 52);
+    assert_eq!(ranked["active_only"], false);
+    assert!(ranked["mode_filter"].is_null());
+
+    let maps = ranked["maps"].as_array().expect("maps array");
+    assert_eq!(maps.len(), 1);
+    assert_eq!(maps[0]["map_name"], "Hard Rock Mine");
+    assert_eq!(maps[0]["mode"], "gemGrab");
+    assert_eq!(maps[0]["in_ranked"], true);
+    assert!(
+        maps.iter().all(|map| map["in_ranked"] == true),
+        "non-Ranked maps must be filtered out"
+    );
+
+    let picks = maps[0]["picks"].as_array().expect("picks array");
+    assert_eq!(picks.len(), 1);
+    assert_eq!(picks[0]["brawler_name"], "Spike");
+    assert_eq!(picks[0]["power_level"], 11);
+    assert_eq!(picks[0]["my_tier"], "S");
+
+    let warnings = maps[0]["underleveled_warnings"]
+        .as_array()
+        .expect("underleveled warnings array");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0]["brawler_name"], "Shelly");
+    assert_eq!(warnings[0]["meta_tier"], "A");
+    assert_eq!(warnings[0]["current_power"], 6);
+    assert_eq!(warnings[0]["ranked_ineligible"], true);
+    assert_eq!(warnings[0]["potential_account_fit"], 0.96);
+
+    let unowned = maps[0]["unowned_top_picks"]
+        .as_array()
+        .expect("unowned top picks array");
+    assert_eq!(unowned[0]["brawler_name"], "Unowned");
+
+    let summaries = ranked["mode_summaries"]
+        .as_array()
+        .expect("mode summaries array");
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0]["mode"], "gemGrab");
+    assert_eq!(summaries[0]["map_count"], 1);
+    let top_picks = summaries[0]["top_picks"]
+        .as_array()
+        .expect("mode top picks array");
+    assert_eq!(top_picks[0]["brawler_name"], "Unowned");
+    assert!(top_picks[0]["owned_power"].is_null());
+    assert_eq!(top_picks[0]["ranked_ready"], false);
+    let spike_summary = top_picks
+        .iter()
+        .find(|pick| pick["brawler_name"] == "Spike")
+        .expect("Spike mode summary");
+    assert_eq!(spike_summary["owned_power"], 11);
+    assert_eq!(spike_summary["ranked_ready"], true);
+    assert_eq!(spike_summary["meta_tier"], "S");
+
+    let all_response = router
+        .clone()
+        .oneshot(request(Method::GET, "/api/v1/players/GG2UYR2/maps"))
+        .await
+        .expect("all maps response");
+    assert_eq!(all_response.status(), StatusCode::OK);
+    let all_body = body_bytes(all_response).await;
+    let all: serde_json::Value = serde_json::from_slice(&all_body).expect("all maps JSON");
+    assert_eq!(all["pool"], "all");
+    assert_eq!(all["ranked_season"], 52);
+    let all_maps = all["maps"].as_array().expect("all maps array");
+    assert_eq!(all_maps.len(), 2);
+    assert!(
+        all_maps
+            .iter()
+            .any(|map| map["map_name"] == "Goldarm Gulch")
+    );
+    assert!(all["player"]["player_tag"].is_string());
+    assert_eq!(all["disclaimer"], DISCLAIMER);
+
+    let filtered_response = router
+        .oneshot(request(
+            Method::GET,
+            "/api/v1/players/GG2UYR2/maps?pool=all&mode=BOUNTY",
+        ))
+        .await
+        .expect("mode filtered maps response");
+    assert_eq!(filtered_response.status(), StatusCode::OK);
+    let filtered_body = body_bytes(filtered_response).await;
+    let filtered: serde_json::Value =
+        serde_json::from_slice(&filtered_body).expect("filtered maps JSON");
+    assert_eq!(filtered["mode_filter"], "BOUNTY");
+    let filtered_maps = filtered["maps"].as_array().expect("filtered maps");
+    assert_eq!(filtered_maps.len(), 1);
+    assert_eq!(filtered_maps[0]["map_name"], "Goldarm Gulch");
+    let filtered_summaries = filtered["mode_summaries"]
+        .as_array()
+        .expect("filtered summaries");
+    assert_eq!(filtered_summaries.len(), 1);
+    assert_eq!(filtered_summaries[0]["mode"], "bounty");
+    assert_eq!(fake.player_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn invalid_pool_returns_400_without_touching_upstream() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake.clone()), &[], false);
+    for query in ["pool=invalid", "pool=Ranked", "pool="] {
+        let response = router
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                &format!("/api/v1/players/GG2UYR2/maps?{query}"),
+            ))
+            .await
+            .expect("invalid pool response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "query: {query}");
+        let body = body_bytes(response).await;
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("error JSON");
+        assert_eq!(json["error"], "pool must be 'all' or 'ranked'");
+        assert_eq!(json["code"], "bad_request");
+        let text = String::from_utf8_lossy(&body);
+        assert!(!text.contains("invalid"));
+        assert!(!text.contains("Ranked"));
+    }
+    assert_eq!(fake.player_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(fake.events_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn app_js_contains_no_forbidden_dom_sinks_and_exposes_ranked_ui() {
+    let fake = Arc::new(FakeSource::new(
+        sample_profile(),
+        duplicate_live_events(),
+        false,
+    ));
+    let router = build_router(test_state(fake), &[], false);
+    let response = router
+        .oneshot(request(Method::GET, "/app.js"))
+        .await
+        .expect("app.js response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_bytes(response).await;
+    let text = String::from_utf8_lossy(&body);
+    for forbidden in [
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+    ] {
+        assert!(!text.contains(forbidden), "forbidden sink: {forbidden}");
+    }
+    assert!(text.contains("pool"));
+    assert!(text.contains("P11 Ready"));
+    assert!(text.contains("Underleveled Top Pick"));
 }
 
 #[tokio::test]

@@ -8,8 +8,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bs_core::{
-    MapRecommendation, MetaCatalog, PlayerProfile, UpgradeConfig, UpgradeRecommendation,
-    normalize_player_tag, rank_upgrades, recommend_by_map_mode,
+    MapPool, MapRecommendation, MetaCatalog, ModeRankedSummary, PlayerProfile, UpgradeConfig,
+    UpgradeRecommendation, normalize_player_tag, rank_upgrades, recommend_by_map_mode_with_pool,
+    summarize_modes,
 };
 use bs_data::{BrawlerMetadataDto, EventWindowDto};
 use serde::{Deserialize, Serialize};
@@ -170,6 +171,8 @@ pub struct HealthResponse {
     pub service: &'static str,
     pub meta_brawler_count: usize,
     pub meta_map_count: usize,
+    pub ranked_season: Option<u32>,
+    pub ranked_map_count: usize,
     pub player_cache_ttl_secs: u64,
     pub events_cache_ttl_secs: u64,
     pub disclaimer: &'static str,
@@ -181,6 +184,8 @@ pub async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> 
         service: "brawl-planner-rs",
         meta_brawler_count: state.meta.brawlers.len(),
         meta_map_count: state.meta.maps.len(),
+        ranked_season: state.meta.ranked_season,
+        ranked_map_count: state.meta.maps.iter().filter(|map| map.in_ranked).count(),
         player_cache_ttl_secs: state.cache.player_ttl_secs(),
         events_cache_ttl_secs: state.cache.events_ttl_secs(),
         disclaimer: DISCLAIMER,
@@ -326,6 +331,7 @@ pub struct MapsQuery {
     pub mode: Option<String>,
     pub top: Option<usize>,
     pub active_only: Option<bool>,
+    pub pool: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -333,8 +339,21 @@ pub struct MapsResponse {
     pub player: PlayerProfile,
     pub active_only: bool,
     pub mode_filter: Option<String>,
+    pub pool: MapPool,
+    pub ranked_season: Option<u32>,
+    pub mode_summaries: Vec<ModeRankedSummary>,
     pub maps: Vec<MapRecommendation>,
     pub disclaimer: &'static str,
+}
+
+fn parse_pool(raw: Option<&str>) -> Result<MapPool, ApiError> {
+    match raw {
+        None | Some("all") => Ok(MapPool::All),
+        Some("ranked") => Ok(MapPool::Ranked),
+        Some(_) => Err(ApiError::BadRequest(
+            "pool must be 'all' or 'ranked'".to_string(),
+        )),
+    }
 }
 
 pub async fn player_maps(
@@ -352,6 +371,7 @@ pub async fn player_maps(
             "top must be between 1 and 10".to_string(),
         ));
     }
+    let pool = parse_pool(query.pool.as_deref())?;
 
     let active_only = query.active_only.unwrap_or(false);
     let mode_filter = query
@@ -383,21 +403,30 @@ pub async fn player_maps(
         });
     }
 
-    if let Some(mode) = &mode_filter {
-        selected_maps.retain(|map| map.mode.eq_ignore_ascii_case(mode));
-    }
-
     let filtered_meta = MetaCatalog {
-        ranked_season: None,
+        ranked_season: state.meta.ranked_season,
         brawlers: state.meta.brawlers.clone(),
         maps: selected_maps,
     };
-    let maps = recommend_by_map_mode(&player, &filtered_meta, top)?;
+    let maps = recommend_by_map_mode_with_pool(
+        &player,
+        &filtered_meta,
+        mode_filter.as_deref(),
+        top,
+        pool,
+    )?;
+    let mut mode_summaries = summarize_modes(&player, &filtered_meta, pool, 5)?;
+    if let Some(mode) = &mode_filter {
+        mode_summaries.retain(|summary| summary.mode.eq_ignore_ascii_case(mode));
+    }
 
     Ok(Json(MapsResponse {
         player,
         active_only,
         mode_filter,
+        pool,
+        ranked_season: state.meta.ranked_season,
+        mode_summaries,
         maps,
         disclaimer: DISCLAIMER,
     }))

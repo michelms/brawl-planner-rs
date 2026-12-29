@@ -225,6 +225,39 @@ picks = [
 ]
 "##;
 
+const RANKED_MAPS_META: &str = r##"# Ranked pool CLI fixture with one non-Ranked map and one underleveled pick.
+ranked_season = 52
+
+[[brawlers]]
+name = "Spike"
+tier = "S"
+score = 0.95
+rated = true
+
+[[brawlers]]
+name = "Piper"
+tier = "A"
+score = 0.84
+rated = true
+
+[[maps]]
+map_name = "Ranked Gem Map"
+mode = "gemGrab"
+in_ranked = true
+picks = [
+  { brawler_name = "Spike", score = 0.80 },
+  { brawler_name = "Piper", score = 0.96 },
+]
+
+[[maps]]
+map_name = "Casual Bounty Map"
+mode = "bounty"
+in_ranked = false
+picks = [
+  { brawler_name = "Spike", score = 0.90 },
+]
+"##;
+
 const APPLY_TIERS_INPUT: &str = r##"# Inline and multi-line tier list comments are ignored.
 S+: Spike, 8-Bit
 S Tier:
@@ -802,6 +835,99 @@ fn maps_offline_markdown_exits_zero_and_prints_map_sections() {
     assert!(stdout.contains("## Center Stage"));
     assert!(stdout.contains("| Brawler |"));
     assert!(stdout.contains("| Spike |"));
+}
+
+#[test]
+fn maps_pool_ranked_filters_maps_and_renders_my_tier_and_warnings() {
+    let fixture = TempFixture::new("maps-ranked");
+    let meta = TempMeta::new("maps-ranked-meta", RANKED_MAPS_META);
+
+    let table_output = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "maps",
+            "--player-json",
+            fixture.path_str(),
+            "--meta",
+            meta.path_str(),
+            "--pool",
+            "ranked",
+            "--format",
+            "table",
+        ])
+        .output()
+        .expect("run bs maps ranked table");
+    assert!(
+        table_output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&table_output.stderr)
+    );
+    let table = String::from_utf8(table_output.stdout).expect("utf-8 stdout");
+    assert!(table.contains("pool=ranked"));
+    assert!(table.contains("My Tier"));
+    assert!(table.contains("Ranked Gem Map"));
+    assert!(!table.contains("Casual Bounty Map"));
+    assert!(table.contains("Underleveled top pick: Piper"));
+    assert!(table.contains("Power 11 to unlock for Ranked"));
+
+    let json_output = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "maps",
+            "--player-json",
+            fixture.path_str(),
+            "--meta",
+            meta.path_str(),
+            "--pool",
+            "ranked",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run bs maps ranked json");
+    assert!(
+        json_output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&json_output.stderr)
+    );
+    let stdout = String::from_utf8(json_output.stdout).expect("utf-8 stdout");
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).expect("valid maps JSON");
+    assert_eq!(parsed["pool"], "ranked");
+    assert_eq!(parsed["mode_summaries"].as_array().map(Vec::len), Some(1));
+    let maps = parsed["maps"].as_array().expect("maps array");
+    assert_eq!(maps.len(), 1);
+    assert_eq!(maps[0]["map_name"], "Ranked Gem Map");
+    assert_eq!(maps[0]["in_ranked"], true);
+    assert_eq!(maps[0]["picks"][0]["brawler_name"], "Spike");
+    assert_eq!(maps[0]["picks"][0]["my_tier"], "S");
+    assert_eq!(maps[0]["underleveled_warnings"][0]["brawler_name"], "Piper");
+    assert_eq!(
+        maps[0]["underleveled_warnings"][0]["ranked_ineligible"],
+        true
+    );
+
+    let all_output = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "maps",
+            "--player-json",
+            fixture.path_str(),
+            "--meta",
+            meta.path_str(),
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run bs maps default all json");
+    assert!(
+        all_output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&all_output.stderr)
+    );
+    let all_stdout = String::from_utf8(all_output.stdout).expect("utf-8 stdout");
+    let all_parsed: serde_json::Value = serde_json::from_str(&all_stdout).expect("valid JSON");
+    assert_eq!(all_parsed["pool"], "all");
+    assert_eq!(all_parsed["maps"].as_array().map(Vec::len), Some(2));
 }
 
 #[test]
