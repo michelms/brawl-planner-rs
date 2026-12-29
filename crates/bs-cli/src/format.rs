@@ -745,6 +745,7 @@ mod tests {
                 recommendation: MapRecommendation {
                     map_name: "Hard Rock Mine".to_string(),
                     mode: "gemGrab".to_string(),
+                    in_ranked: false,
                     picks: vec![AccountPick {
                         brawler_name: "Spike".to_string(),
                         brawler_id: 42,
@@ -752,6 +753,7 @@ mod tests {
                         fit_score: 0.9,
                         readiness: 1.0,
                         account_fit: 0.9,
+                        my_tier: MetaTier::S,
                     }],
                     upgrade_target: Some(AccountPick {
                         brawler_name: "Kenji".to_string(),
@@ -760,7 +762,10 @@ mod tests {
                         fit_score: 0.92,
                         readiness: 1.0,
                         account_fit: 0.92,
+                        my_tier: MetaTier::S,
                     }),
+                    underleveled_warnings: Vec::new(),
+                    unowned_top_picks: Vec::new(),
                 },
                 active_event: Some(true),
             }],
