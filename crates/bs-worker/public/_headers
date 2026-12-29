@@ -6,3 +6,6 @@
 
 /favicon.svg
   Cache-Control: public, max-age=86400
+
+/hero-banner.jpg
+  Cache-Control: public, max-age=86400
