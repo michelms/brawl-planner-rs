@@ -146,29 +146,29 @@ class EmptyTabState extends StatelessWidget {
   }
 }
 
+Color tierColor(String tier) {
+  switch (tier.toUpperCase()) {
+    case 'S':
+      return kSave;
+    case 'A':
+      return const Color(0xFFB07CFF);
+    case 'B':
+      return kAccent;
+    case 'C':
+      return kOk;
+    default:
+      return kMuted;
+  }
+}
+
 class TierBadge extends StatelessWidget {
   const TierBadge({super.key, required this.tier});
 
   final String tier;
 
-  Color get _color {
-    switch (tier.toUpperCase()) {
-      case 'S':
-        return kSave;
-      case 'A':
-        return const Color(0xFFB07CFF);
-      case 'B':
-        return kAccent;
-      case 'C':
-        return kOk;
-      default:
-        return kMuted;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final color = _color;
+    final color = tierColor(tier);
     return Container(
       width: 24,
       height: 24,

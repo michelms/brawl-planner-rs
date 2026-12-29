@@ -22,6 +22,19 @@ class PlanRequest {
   final bool includeUnrated;
 }
 
+/// Pool/rotation selection for the Maps tab.
+enum MapsViewMode {
+  ranked('Ranked', MapPool.ranked, false),
+  liveRotation('Live Rotation', MapPool.all, true),
+  allMaps('All Maps', MapPool.all, false);
+
+  const MapsViewMode(this.label, this.pool, this.activeOnly);
+
+  final String label;
+  final MapPool pool;
+  final bool activeOnly;
+}
+
 class AnalysisState {
   const AnalysisState({
     this.request,
@@ -32,7 +45,8 @@ class AnalysisState {
     this.maps,
     this.mapsLoading = false,
     this.mapsError,
-    this.activeOnly = false,
+    this.mapsView = MapsViewMode.ranked,
+    this.mapsMode,
   });
 
   final PlanRequest? request;
@@ -43,7 +57,10 @@ class AnalysisState {
   final PlayerMapsResponse? maps;
   final bool mapsLoading;
   final String? mapsError;
-  final bool activeOnly;
+  final MapsViewMode mapsView;
+  final String? mapsMode;
+
+  bool get activeOnly => mapsView == MapsViewMode.liveRotation;
 }
 
 class AnalysisNotifier extends Notifier<AnalysisState> {
@@ -76,7 +93,12 @@ class AnalysisNotifier extends Notifier<AnalysisState> {
       PlayerMapsResponse? maps;
       String? mapsError;
       try {
-        maps = await client.playerMaps(request.tag, top: 3, activeOnly: false);
+        maps = await client.playerMaps(
+          request.tag,
+          pool: MapPool.ranked,
+          top: 3,
+          activeOnly: false,
+        );
       } catch (error) {
         mapsError = safeErrorMessage(error);
       }
@@ -87,6 +109,7 @@ class AnalysisNotifier extends Notifier<AnalysisState> {
         metadata: metadata,
         maps: maps,
         mapsError: mapsError,
+        mapsView: MapsViewMode.ranked,
       );
     } catch (error) {
       state = AnalysisState(
@@ -96,46 +119,116 @@ class AnalysisNotifier extends Notifier<AnalysisState> {
     }
   }
 
-  Future<void> setActiveOnly(bool activeOnly) async {
-    final current = state;
-    final request = current.request;
-    if (request == null || current.isLoading) return;
-    final client = ref.read(bsApiClientProvider);
-    state = AnalysisState(
-      request: request,
+  AnalysisState _withMaps({
+    required AnalysisState current,
+    required MapsViewMode mapsView,
+    required String? mapsMode,
+    required PlayerMapsResponse? maps,
+    required bool mapsLoading,
+    required String? mapsError,
+  }) {
+    return AnalysisState(
+      request: current.request,
+      isLoading: current.isLoading,
       errorMessage: current.errorMessage,
       plan: current.plan,
       metadata: current.metadata,
+      maps: maps,
+      mapsLoading: mapsLoading,
+      mapsError: mapsError,
+      mapsView: mapsView,
+      mapsMode: mapsMode,
+    );
+  }
+
+  Future<void> selectMapsView(MapsViewMode view) async {
+    final current = state;
+    final request = current.request;
+    if (request == null || current.isLoading || current.mapsLoading) return;
+    final client = ref.read(bsApiClientProvider);
+    state = _withMaps(
+      current: current,
+      mapsView: view,
+      mapsMode: current.mapsMode,
       maps: current.maps,
       mapsLoading: true,
-      mapsError: current.mapsError,
-      activeOnly: activeOnly,
+      mapsError: null,
     );
     try {
       final maps = await client.playerMaps(
         request.tag,
+        pool: view.pool,
+        mode: current.mapsMode,
         top: 3,
-        activeOnly: activeOnly,
+        activeOnly: view.activeOnly,
       );
-      state = AnalysisState(
-        request: request,
-        errorMessage: current.errorMessage,
-        plan: current.plan,
-        metadata: current.metadata,
+      state = _withMaps(
+        current: current,
+        mapsView: view,
+        mapsMode: current.mapsMode,
         maps: maps,
-        activeOnly: activeOnly,
+        mapsLoading: false,
+        mapsError: null,
       );
     } catch (error) {
-      state = AnalysisState(
-        request: request,
-        errorMessage: current.errorMessage,
-        plan: current.plan,
-        metadata: current.metadata,
+      state = _withMaps(
+        current: current,
+        mapsView: view,
+        mapsMode: current.mapsMode,
         maps: current.maps,
+        mapsLoading: false,
         mapsError: safeErrorMessage(error),
-        activeOnly: activeOnly,
       );
     }
+  }
+
+  Future<void> selectMapsMode(String? mode) async {
+    final trimmed = mode?.trim();
+    final selectedMode = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    final current = state;
+    final request = current.request;
+    if (request == null || current.isLoading || current.mapsLoading) return;
+    final client = ref.read(bsApiClientProvider);
+    state = _withMaps(
+      current: current,
+      mapsView: current.mapsView,
+      mapsMode: selectedMode,
+      maps: current.maps,
+      mapsLoading: true,
+      mapsError: null,
+    );
+    try {
+      final maps = await client.playerMaps(
+        request.tag,
+        pool: current.mapsView.pool,
+        mode: selectedMode,
+        top: 3,
+        activeOnly: current.mapsView.activeOnly,
+      );
+      state = _withMaps(
+        current: current,
+        mapsView: current.mapsView,
+        mapsMode: selectedMode,
+        maps: maps,
+        mapsLoading: false,
+        mapsError: null,
+      );
+    } catch (error) {
+      state = _withMaps(
+        current: current,
+        mapsView: current.mapsView,
+        mapsMode: selectedMode,
+        maps: current.maps,
+        mapsLoading: false,
+        mapsError: safeErrorMessage(error),
+      );
+    }
+  }
+
+  Future<void> setActiveOnly(bool activeOnly) async {
+    final view = activeOnly ? MapsViewMode.liveRotation : MapsViewMode.allMaps;
+    if (state.mapsView == view) return;
+    await selectMapsView(view);
   }
 }
 

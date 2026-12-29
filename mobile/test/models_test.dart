@@ -4,6 +4,7 @@ import 'package:bs_mobile/core/api_client.dart';
 import 'package:bs_mobile/core/api_config.dart';
 import 'package:bs_mobile/core/models.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> _decode(String raw) =>
     Map<String, dynamic>.from(jsonDecode(raw) as Map);
@@ -27,9 +28,32 @@ void main() {
       expect(health.service, 'brawl-planner-rs');
       expect(health.metaBrawlerCount, 111);
       expect(health.metaMapCount, 4);
+      expect(health.rankedSeason, isNull);
+      expect(health.rankedMapCount, 0);
       expect(health.playerCacheTtlSecs, 180);
       expect(health.eventsCacheTtlSecs, 300);
       expect(health.disclaimer, kFallbackDisclaimer);
+    });
+
+    test('parses HealthResponse ranked fields', () {
+      final json = _decode('''
+      {
+        "status": "ok",
+        "service": "brawl-planner-rs",
+        "meta_brawler_count": 111,
+        "meta_map_count": 25,
+        "ranked_season": 52,
+        "ranked_map_count": 24,
+        "player_cache_ttl_secs": 180,
+        "events_cache_ttl_secs": 300,
+        "disclaimer": "fan content"
+      }
+      ''');
+      final health = HealthResponse.fromJson(json);
+      expect(health.rankedSeason, 52);
+      expect(health.rankedMapCount, 24);
+      expect(health.metaMapCount, 25);
+      expect(health.disclaimer, 'fan content');
     });
 
     test('parses BrawlerMetadataResponse with exact Rust field names', () {
@@ -242,10 +266,16 @@ void main() {
       expect(response.player.playerTag, '2PP0');
       expect(response.activeOnly, isTrue);
       expect(response.modeFilter, 'gemGrab');
+      expect(response.pool, MapPool.all);
+      expect(response.rankedSeason, isNull);
+      expect(response.modeSummaries, isEmpty);
       expect(response.maps, hasLength(2));
       final map = response.maps.first;
       expect(map.mapName, 'Hard Rock Mine');
       expect(map.mode, 'gemGrab');
+      expect(map.inRanked, isFalse);
+      expect(map.underleveledWarnings, isEmpty);
+      expect(map.unownedTopPicks, isEmpty);
       final pick = map.picks.single;
       expect(pick.brawlerName, 'Shelly');
       expect(pick.brawlerId, 1);
@@ -253,12 +283,133 @@ void main() {
       expect(pick.fitScore, 0.9);
       expect(pick.readiness, 0.8);
       expect(pick.accountFit, 0.72);
+      expect(pick.myTier, isNull);
       final target = map.upgradeTarget!;
       expect(target.brawlerName, 'Colt');
       expect(target.brawlerId, 2);
       expect(target.powerLevel, 5);
       expect(response.maps.last.upgradeTarget, isNull);
       expect(response.maps.last.picks, isEmpty);
+    });
+
+    test('parses ranked PlayerMapsResponse with warnings and summaries', () {
+      final json = _decode('''
+      {
+        "player": {
+          "player_tag": "2PP0",
+          "name": "CanaryPlayer",
+          "brawlers": []
+        },
+        "active_only": false,
+        "mode_filter": "gemGrab",
+        "pool": "ranked",
+        "ranked_season": 52,
+        "mode_summaries": [
+          {
+            "mode": "gemGrab",
+            "map_count": 1,
+            "top_picks": [
+              {
+                "brawler_name": "Spike",
+                "meta_tier": "S",
+                "average_fit": 0.92,
+                "mode_score": 0.92,
+                "map_count": 1,
+                "owned_power": 11,
+                "ranked_ready": true
+              },
+              {
+                "brawler_name": "Shelly",
+                "meta_tier": null,
+                "average_fit": 0.8,
+                "mode_score": 0.8,
+                "map_count": 1,
+                "owned_power": null,
+                "ranked_ready": false
+              }
+            ]
+          }
+        ],
+        "maps": [
+          {
+            "map_name": "Hard Rock Mine",
+            "mode": "gemGrab",
+            "in_ranked": true,
+            "picks": [
+              {
+                "brawler_name": "Spike",
+                "brawler_id": 1,
+                "power_level": 11,
+                "fit_score": 0.9,
+                "readiness": 1.0,
+                "account_fit": 0.9,
+                "my_tier": "S"
+              }
+            ],
+            "upgrade_target": null,
+            "underleveled_warnings": [
+              {
+                "brawler_name": "Shelly",
+                "meta_tier": "A",
+                "map_fit_score": 0.95,
+                "current_power": 10,
+                "current_account_fit": 0.0,
+                "potential_account_fit": 0.95,
+                "beats_current_best_by": 0.05,
+                "ranked_ineligible": true,
+                "message": "Shelly is top meta on Hard Rock Mine (95% fit) but Power 10 — upgrade to Power 11 to unlock for Ranked."
+              }
+            ],
+            "unowned_top_picks": [
+              {"brawler_name": "Colt", "score": 0.88}
+            ]
+          }
+        ],
+        "disclaimer": "fan content"
+      }
+      ''');
+      final response = PlayerMapsResponse.fromJson(json);
+      expect(response.pool, MapPool.ranked);
+      expect(response.rankedSeason, 52);
+      expect(response.modeSummaries, hasLength(1));
+      final summary = response.modeSummaries.single;
+      expect(summary.mode, 'gemGrab');
+      expect(summary.mapCount, 1);
+      expect(summary.topPicks, hasLength(2));
+      final readyPick = summary.topPicks.first;
+      expect(readyPick.brawlerName, 'Spike');
+      expect(readyPick.metaTier, 'S');
+      expect(readyPick.averageFit, 0.92);
+      expect(readyPick.modeScore, 0.92);
+      expect(readyPick.mapCount, 1);
+      expect(readyPick.ownedPower, 11);
+      expect(readyPick.rankedReady, isTrue);
+      final unownedPick = summary.topPicks.last;
+      expect(unownedPick.metaTier, isNull);
+      expect(unownedPick.ownedPower, isNull);
+      expect(unownedPick.rankedReady, isFalse);
+
+      final map = response.maps.single;
+      expect(map.inRanked, isTrue);
+      expect(map.picks.single.myTier, 'S');
+      expect(map.underleveledWarnings, hasLength(1));
+      final warning = map.underleveledWarnings.single;
+      expect(warning.brawlerName, 'Shelly');
+      expect(warning.metaTier, 'A');
+      expect(warning.mapFitScore, 0.95);
+      expect(warning.currentPower, 10);
+      expect(warning.currentAccountFit, 0.0);
+      expect(warning.potentialAccountFit, 0.95);
+      expect(warning.beatsCurrentBestBy, 0.05);
+      expect(warning.rankedIneligible, isTrue);
+      expect(warning.message, contains('Power 11'));
+      expect(map.unownedTopPicks, hasLength(1));
+      expect(map.unownedTopPicks.single.brawlerName, 'Colt');
+      expect(map.unownedTopPicks.single.score, 0.88);
+      expect(MapPool.fromJson('ranked'), MapPool.ranked);
+      expect(MapPool.fromJson('all'), MapPool.all);
+      expect(MapPool.fromJson(null), MapPool.all);
+      expect(MapPool.ranked.value, 'ranked');
     });
 
     test('parses ApiErrorResponse', () {
@@ -331,6 +482,73 @@ void main() {
       );
     });
 
+    test('normalizes bare hostnames, whitespace, and trailing slashes', () {
+      expect(
+        ApiConfig.normalizeBaseUrl('  example.workers.dev/  '),
+        'https://example.workers.dev',
+      );
+      expect(
+        ApiConfig.normalizeBaseUrl('example.workers.dev/api///'),
+        'https://example.workers.dev/api',
+      );
+      expect(
+        ApiConfig.normalizeBaseUrl('https://api.example.test///'),
+        'https://api.example.test',
+      );
+      expect(ApiConfig.normalizeBaseUrl('   '), '');
+      expect(
+        ApiConfig.validateBaseUrl('example.workers.dev', releaseOverride: true),
+        isNull,
+      );
+      expect(
+        ApiConfig.validateBaseUrl(
+          ' example.workers.dev/api ',
+          releaseOverride: true,
+        ),
+        isNull,
+      );
+      expect(
+        ApiConfig.validateBaseUrl('http://example.com', releaseOverride: true),
+        'Release builds require an https:// API base URL.',
+      );
+    });
+
+    test('rejects malformed hosts, empty input, and embedded whitespace', () {
+      final invalid = <String>[
+        '',
+        '   ',
+        'https://',
+        'https://exa mple.com',
+        'https://example.com bad',
+        'exa mple.com',
+        'https://-bad.example.com',
+        'https://bad-.example.com',
+        'https://example..com',
+        'https://exa_mple.com',
+        'https://example',
+      ];
+      for (final raw in invalid) {
+        expect(
+          ApiConfig.validateBaseUrl(raw, releaseOverride: false),
+          isNotNull,
+          reason: 'expected rejection for "$raw"',
+        );
+      }
+    });
+
+    test('saveOverride persists normalized bare hostnames', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final saved = await ApiConfig.saveOverride(
+        '  example.workers.dev/api/  ',
+      );
+      expect(saved.baseUrl, 'https://example.workers.dev/api');
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString(ApiConfig.preferencesKey),
+        'https://example.workers.dev/api',
+      );
+    });
+
     test('debug default base URL is loopback', () {
       final base = ApiConfig.initial().baseUrl;
       expect(
@@ -346,6 +564,12 @@ void main() {
       expect(
         client.iconUrl(16000110),
         'https://api.example.test/api/v1/brawlers/16000110/icon',
+      );
+      final bareClient = BsApiClient(baseUrl: 'example.workers.dev/api/');
+      expect(bareClient.baseUrl, 'https://example.workers.dev/api');
+      expect(
+        bareClient.iconUrl(7),
+        'https://example.workers.dev/api/api/v1/brawlers/7/icon',
       );
     });
   });
