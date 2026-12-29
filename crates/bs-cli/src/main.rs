@@ -572,6 +572,7 @@ async fn run_maps(args: MapsArgs) -> Result<(), CliError> {
     }
 
     let filtered_meta = MetaCatalog {
+        ranked_season: None,
         brawlers: meta.brawlers.clone(),
         maps: selected_maps,
     };

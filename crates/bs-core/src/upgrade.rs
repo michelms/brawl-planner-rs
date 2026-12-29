@@ -368,6 +368,7 @@ mod tests {
             brawlers: vec![d_brawler, s_brawler],
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![
                 meta_brawler("Sniper", MetaTier::S, 0.95),
                 meta_brawler("Bruiser", MetaTier::D, 0.15),
@@ -400,6 +401,7 @@ mod tests {
             brawlers: vec![maxed],
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![meta_brawler("Maxed", MetaTier::S, 1.0)],
             maps: vec![],
         };
@@ -425,6 +427,7 @@ mod tests {
             ..base.clone()
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![meta_brawler("Mico", MetaTier::A, 0.8)],
             maps: vec![],
         };
@@ -460,6 +463,7 @@ mod tests {
             brawlers: vec![brawler("Sniper", 6)],
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![meta_brawler("Sniper", MetaTier::S, 0.9)],
             maps: vec![],
         };
@@ -506,6 +510,7 @@ mod tests {
             brawlers: vec![almost_maxed],
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![meta_brawler("Buffie", MetaTier::A, 0.8)],
             maps: vec![],
         };
@@ -546,6 +551,7 @@ mod tests {
             brawlers: vec![pp_heavy, coin_only],
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![
                 meta_brawler("Alpha", MetaTier::S, 0.9),
                 meta_brawler("Beta", MetaTier::A, 0.6),
@@ -584,6 +590,7 @@ mod tests {
             brawlers: vec![brawler("Zed", 6), brawler("Amy", 6)],
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![
                 meta_brawler("Zed", MetaTier::S, 0.9),
                 meta_brawler("Amy", MetaTier::S, 0.9),
@@ -606,11 +613,13 @@ mod tests {
             brawlers: vec![brawler(name, 6)],
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![
                 meta_brawler("WidelyPlayed", MetaTier::A, 0.7),
                 meta_brawler("Niche", MetaTier::A, 0.7),
             ],
             maps: vec![MapModeMeta {
+                in_ranked: false,
                 map_name: "Gem Fort".to_string(),
                 mode: "Gem Grab".to_string(),
                 picks: vec![MapPickScore {
@@ -632,6 +641,7 @@ mod tests {
     fn validate_meta_catalog_rejects_bad_entries() {
         let ok_brawler = meta_brawler("Ace", MetaTier::A, 0.5);
         let ok_map = MapModeMeta {
+            in_ranked: false,
             map_name: "Map".to_string(),
             mode: "Mode".to_string(),
             picks: vec![MapPickScore {
@@ -641,6 +651,7 @@ mod tests {
         };
 
         let duplicate_brawler = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![ok_brawler.clone(), ok_brawler.clone()],
             maps: vec![],
         };
@@ -650,6 +661,7 @@ mod tests {
         ));
 
         let empty_brawler_name = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![meta_brawler("   ", MetaTier::A, 0.5)],
             maps: vec![],
         };
@@ -659,6 +671,7 @@ mod tests {
         ));
 
         let duplicate_map = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![ok_brawler.clone()],
             maps: vec![ok_map.clone(), ok_map],
         };
@@ -668,8 +681,10 @@ mod tests {
         ));
 
         let empty_map_name = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![ok_brawler.clone()],
             maps: vec![MapModeMeta {
+                in_ranked: false,
                 map_name: " ".to_string(),
                 mode: "Mode".to_string(),
                 picks: vec![],
@@ -681,8 +696,10 @@ mod tests {
         ));
 
         let unknown_pick = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![ok_brawler.clone()],
             maps: vec![MapModeMeta {
+                in_ranked: false,
                 map_name: "Map".to_string(),
                 mode: "Mode".to_string(),
                 picks: vec![MapPickScore {
@@ -697,6 +714,7 @@ mod tests {
         ));
 
         let out_of_range = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![meta_brawler("Ace", MetaTier::A, 1.5)],
             maps: vec![],
         };
@@ -706,6 +724,7 @@ mod tests {
         ));
 
         let non_finite = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![meta_brawler("Ace", MetaTier::A, f64::NAN)],
             maps: vec![],
         };
@@ -723,6 +742,7 @@ mod tests {
             brawlers: vec![brawler("Mystery", 5)],
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![],
             maps: vec![],
         };
@@ -742,6 +762,7 @@ mod tests {
             brawlers: vec![brawler("Brock", 5), brawler("Spike", 6)],
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![meta_brawler("Spike", MetaTier::S, 0.95)],
             maps: vec![],
         };
@@ -755,8 +776,10 @@ mod tests {
         assert_eq!(recommendations[0].brawler_name, "Spike");
 
         let meta_with_unknown_pick = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![meta_brawler("Spike", MetaTier::S, 0.95)],
             maps: vec![MapModeMeta {
+                in_ranked: false,
                 map_name: "Map".to_string(),
                 mode: "Mode".to_string(),
                 picks: vec![MapPickScore {
@@ -782,6 +805,7 @@ mod tests {
             ],
         };
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![meta_brawler("Spike", MetaTier::D, 0.1)],
             maps: vec![],
         };
@@ -809,6 +833,7 @@ mod tests {
         let mut scaffold = meta_brawler("Scaffold", MetaTier::C, 0.5);
         scaffold.rated = false;
         let meta = MetaCatalog {
+            ranked_season: None,
             brawlers: vec![scaffold],
             maps: vec![],
         };

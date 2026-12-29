@@ -3,6 +3,8 @@
 # Brawler names use canonical Title Case to match the bs-data API
 # normalization (the official API returns uppercase names such as "SHELLY").
 
+ranked_season = 52
+
 # --- Brawler ratings -------------------------------------------------------
 
 [[brawlers]]
@@ -77,46 +79,389 @@ tier = "C"
 score = 0.40
 rated = true
 
-# --- Classic map/mode snapshot --------------------------------------------
+# --- Season 52 Ranked map pool (24 maps across 6 modes) --------------------
+
+# gemGrab
+
+[[maps]]
+map_name = "Double Swoosh"
+mode = "gemGrab"
+in_ranked = true
+picks = [
+  { brawler_name = "Gale", score = 0.92 },
+  { brawler_name = "Lou", score = 0.88 },
+  { brawler_name = "Nita", score = 0.84 },
+  { brawler_name = "Kenji", score = 0.80 },
+  { brawler_name = "Byron", score = 0.77 },
+  { brawler_name = "Sandy", score = 0.73 },
+  { brawler_name = "Spike", score = 0.70 },
+  { brawler_name = "Colette", score = 0.66 },
+]
+
+[[maps]]
+map_name = "Gem Fort"
+mode = "gemGrab"
+in_ranked = true
+picks = [
+  { brawler_name = "Gale", score = 0.91 },
+  { brawler_name = "Gene", score = 0.87 },
+  { brawler_name = "Nita", score = 0.84 },
+  { brawler_name = "Spike", score = 0.82 },
+  { brawler_name = "Piper", score = 0.78 },
+  { brawler_name = "Kenji", score = 0.74 },
+  { brawler_name = "Sandy", score = 0.71 },
+  { brawler_name = "Shelly", score = 0.67 },
+]
 
 [[maps]]
 map_name = "Hard Rock Mine"
 mode = "gemGrab"
+in_ranked = true
 picks = [
   { brawler_name = "Spike", score = 0.90 },
   { brawler_name = "Piper", score = 0.78 },
   { brawler_name = "Shelly", score = 0.72 },
   { brawler_name = "Byron", score = 0.70 },
+  { brawler_name = "Nita", score = 0.68 },
+  { brawler_name = "Gale", score = 0.64 },
+  { brawler_name = "Rosa", score = 0.62 },
 ]
+
+[[maps]]
+map_name = "Undermine"
+mode = "gemGrab"
+in_ranked = true
+picks = [
+  { brawler_name = "Nita", score = 0.90 },
+  { brawler_name = "Gale", score = 0.87 },
+  { brawler_name = "Lou", score = 0.84 },
+  { brawler_name = "Kenji", score = 0.81 },
+  { brawler_name = "Rosa", score = 0.77 },
+  { brawler_name = "Spike", score = 0.74 },
+  { brawler_name = "Piper", score = 0.70 },
+  { brawler_name = "Byron", score = 0.66 },
+]
+
+# brawlBall
 
 [[maps]]
 map_name = "Center Stage"
 mode = "brawlBall"
+in_ranked = true
 picks = [
   { brawler_name = "Kenji", score = 0.91 },
   { brawler_name = "Melodie", score = 0.86 },
   { brawler_name = "Bull", score = 0.74 },
   { brawler_name = "Colt", score = 0.72 },
+  { brawler_name = "Ash", score = 0.70 },
+  { brawler_name = "Stu", score = 0.69 },
+  { brawler_name = "Max", score = 0.67 },
 ]
 
 [[maps]]
-map_name = "Goldarm Gulch"
-mode = "knockout"
+map_name = "Pinball Dreams"
+mode = "brawlBall"
+in_ranked = true
 picks = [
+  { brawler_name = "Melodie", score = 0.92 },
+  { brawler_name = "Kenji", score = 0.89 },
+  { brawler_name = "Stu", score = 0.84 },
+  { brawler_name = "Buzz", score = 0.80 },
+  { brawler_name = "Max", score = 0.76 },
+  { brawler_name = "Colt", score = 0.72 },
+  { brawler_name = "Bull", score = 0.68 },
+  { brawler_name = "Ash", score = 0.64 },
+]
+
+[[maps]]
+map_name = "Sneaky Fields"
+mode = "brawlBall"
+in_ranked = true
+picks = [
+  { brawler_name = "Kenji", score = 0.93 },
+  { brawler_name = "Bull", score = 0.88 },
+  { brawler_name = "Rosa", score = 0.82 },
+  { brawler_name = "Frank", score = 0.78 },
+  { brawler_name = "Ash", score = 0.74 },
+  { brawler_name = "Melodie", score = 0.71 },
+  { brawler_name = "Buzz", score = 0.67 },
+  { brawler_name = "Jacky", score = 0.63 },
+]
+
+[[maps]]
+map_name = "Triple Dribble"
+mode = "brawlBall"
+in_ranked = true
+picks = [
+  { brawler_name = "Melodie", score = 0.91 },
+  { brawler_name = "Kenji", score = 0.88 },
+  { brawler_name = "Max", score = 0.84 },
+  { brawler_name = "Stu", score = 0.81 },
+  { brawler_name = "Buzz", score = 0.77 },
+  { brawler_name = "Colt", score = 0.73 },
+  { brawler_name = "Ash", score = 0.69 },
+  { brawler_name = "Ruffs", score = 0.65 },
+]
+
+# heist
+
+[[maps]]
+map_name = "Bridge Too Far"
+mode = "heist"
+in_ranked = true
+picks = [
+  { brawler_name = "Colt", score = 0.90 },
+  { brawler_name = "Brock", score = 0.86 },
+  { brawler_name = "Pierce", score = 0.82 },
+  { brawler_name = "Rico", score = 0.78 },
+  { brawler_name = "8-Bit", score = 0.75 },
+  { brawler_name = "Griff", score = 0.72 },
+  { brawler_name = "Amber", score = 0.68 },
+  { brawler_name = "Maisie", score = 0.64 },
+]
+
+[[maps]]
+map_name = "Hot Potato"
+mode = "heist"
+in_ranked = true
+picks = [
+  { brawler_name = "Colt", score = 0.90 },
+  { brawler_name = "Brock", score = 0.85 },
+  { brawler_name = "Rico", score = 0.81 },
+  { brawler_name = "8-Bit", score = 0.78 },
+  { brawler_name = "Griff", score = 0.74 },
+  { brawler_name = "Amber", score = 0.70 },
+  { brawler_name = "Pierce", score = 0.67 },
+  { brawler_name = "Maisie", score = 0.63 },
+]
+
+[[maps]]
+map_name = "Kaboom Canyon"
+mode = "heist"
+in_ranked = true
+picks = [
+  { brawler_name = "Brock", score = 0.91 },
+  { brawler_name = "Colt", score = 0.87 },
+  { brawler_name = "Rico", score = 0.83 },
+  { brawler_name = "8-Bit", score = 0.80 },
+  { brawler_name = "Pierce", score = 0.76 },
+  { brawler_name = "Amber", score = 0.72 },
+  { brawler_name = "Griff", score = 0.69 },
+  { brawler_name = "Squeak", score = 0.65 },
+]
+
+[[maps]]
+map_name = "Safe Zone"
+mode = "heist"
+in_ranked = true
+picks = [
+  { brawler_name = "Rico", score = 0.91 },
+  { brawler_name = "Colt", score = 0.88 },
+  { brawler_name = "Brock", score = 0.84 },
+  { brawler_name = "8-Bit", score = 0.81 },
+  { brawler_name = "Pierce", score = 0.77 },
+  { brawler_name = "Amber", score = 0.73 },
+  { brawler_name = "Griff", score = 0.70 },
+  { brawler_name = "Maisie", score = 0.66 },
+]
+
+# bounty
+
+[[maps]]
+map_name = "Dry Season"
+mode = "bounty"
+in_ranked = true
+picks = [
+  { brawler_name = "Piper", score = 0.91 },
+  { brawler_name = "Mandy", score = 0.87 },
+  { brawler_name = "Angelo", score = 0.84 },
+  { brawler_name = "Belle", score = 0.80 },
+  { brawler_name = "Byron", score = 0.77 },
+  { brawler_name = "Nani", score = 0.73 },
+  { brawler_name = "Brock", score = 0.69 },
+  { brawler_name = "Gray", score = 0.65 },
+]
+
+[[maps]]
+map_name = "Hideout"
+mode = "bounty"
+in_ranked = true
+picks = [
+  { brawler_name = "Mandy", score = 0.90 },
+  { brawler_name = "Piper", score = 0.87 },
+  { brawler_name = "Belle", score = 0.83 },
+  { brawler_name = "Angelo", score = 0.80 },
+  { brawler_name = "Nani", score = 0.76 },
+  { brawler_name = "Byron", score = 0.72 },
+  { brawler_name = "Bo", score = 0.68 },
+  { brawler_name = "Gray", score = 0.64 },
+]
+
+[[maps]]
+map_name = "Layer Cake"
+mode = "bounty"
+in_ranked = true
+picks = [
+  { brawler_name = "Angelo", score = 0.91 },
   { brawler_name = "Piper", score = 0.88 },
-  { brawler_name = "Byron", score = 0.85 },
-  { brawler_name = "Kenji", score = 0.80 },
-  { brawler_name = "Crow", score = 0.69 },
+  { brawler_name = "Mandy", score = 0.84 },
+  { brawler_name = "Belle", score = 0.81 },
+  { brawler_name = "Nani", score = 0.77 },
+  { brawler_name = "Byron", score = 0.73 },
+  { brawler_name = "Brock", score = 0.69 },
+  { brawler_name = "Bo", score = 0.65 },
+]
+
+[[maps]]
+map_name = "Shooting Star"
+mode = "bounty"
+in_ranked = true
+picks = [
+  { brawler_name = "Piper", score = 0.93 },
+  { brawler_name = "Mandy", score = 0.89 },
+  { brawler_name = "Angelo", score = 0.86 },
+  { brawler_name = "Belle", score = 0.82 },
+  { brawler_name = "Nani", score = 0.78 },
+  { brawler_name = "Byron", score = 0.74 },
+  { brawler_name = "Brock", score = 0.70 },
+  { brawler_name = "Gray", score = 0.66 },
+]
+
+# hotZone
+
+[[maps]]
+map_name = "Dueling Beetles"
+mode = "hotZone"
+in_ranked = true
+picks = [
+  { brawler_name = "Gale", score = 0.92 },
+  { brawler_name = "Lou", score = 0.88 },
+  { brawler_name = "Mico", score = 0.84 },
+  { brawler_name = "Melodie", score = 0.81 },
+  { brawler_name = "Spike", score = 0.78 },
+  { brawler_name = "Colette", score = 0.74 },
+  { brawler_name = "Ash", score = 0.70 },
+  { brawler_name = "Sandy", score = 0.66 },
+]
+
+[[maps]]
+map_name = "Open Business"
+mode = "hotZone"
+in_ranked = true
+picks = [
+  { brawler_name = "Gale", score = 0.90 },
+  { brawler_name = "Lou", score = 0.87 },
+  { brawler_name = "Mico", score = 0.84 },
+  { brawler_name = "Amber", score = 0.80 },
+  { brawler_name = "Melodie", score = 0.77 },
+  { brawler_name = "Spike", score = 0.74 },
+  { brawler_name = "Griff", score = 0.70 },
+  { brawler_name = "Colette", score = 0.66 },
+]
+
+[[maps]]
+map_name = "Parallel Plays"
+mode = "hotZone"
+in_ranked = true
+picks = [
+  { brawler_name = "Mico", score = 0.90 },
+  { brawler_name = "Gale", score = 0.87 },
+  { brawler_name = "Lou", score = 0.84 },
+  { brawler_name = "Melodie", score = 0.81 },
+  { brawler_name = "Spike", score = 0.78 },
+  { brawler_name = "Amber", score = 0.74 },
+  { brawler_name = "Colette", score = 0.70 },
+  { brawler_name = "Ash", score = 0.66 },
 ]
 
 [[maps]]
 map_name = "Ring of Fire"
 mode = "hotZone"
+in_ranked = true
 picks = [
   { brawler_name = "Mico", score = 0.89 },
+  { brawler_name = "Gale", score = 0.87 },
   { brawler_name = "Melodie", score = 0.83 },
   { brawler_name = "Spike", score = 0.79 },
+  { brawler_name = "Lou", score = 0.75 },
+  { brawler_name = "Colette", score = 0.71 },
   { brawler_name = "Edgar", score = 0.67 },
+  { brawler_name = "Ash", score = 0.63 },
+]
+
+# knockout
+
+[[maps]]
+map_name = "Belle's Rock"
+mode = "knockout"
+in_ranked = true
+picks = [
+  { brawler_name = "Piper", score = 0.90 },
+  { brawler_name = "Belle", score = 0.86 },
+  { brawler_name = "Mandy", score = 0.83 },
+  { brawler_name = "Byron", score = 0.80 },
+  { brawler_name = "Angelo", score = 0.77 },
+  { brawler_name = "Kenji", score = 0.74 },
+  { brawler_name = "Nani", score = 0.70 },
+  { brawler_name = "Gray", score = 0.66 },
+]
+
+[[maps]]
+map_name = "Flaring Phoenix"
+mode = "knockout"
+in_ranked = true
+picks = [
+  { brawler_name = "Kenji", score = 0.89 },
+  { brawler_name = "Piper", score = 0.86 },
+  { brawler_name = "Byron", score = 0.83 },
+  { brawler_name = "Belle", score = 0.80 },
+  { brawler_name = "Melodie", score = 0.77 },
+  { brawler_name = "Angelo", score = 0.74 },
+  { brawler_name = "Crow", score = 0.70 },
+  { brawler_name = "Mandy", score = 0.67 },
+]
+
+[[maps]]
+map_name = "New Horizons"
+mode = "knockout"
+in_ranked = true
+picks = [
+  { brawler_name = "Piper", score = 0.89 },
+  { brawler_name = "Belle", score = 0.85 },
+  { brawler_name = "Kenji", score = 0.82 },
+  { brawler_name = "Byron", score = 0.79 },
+  { brawler_name = "Angelo", score = 0.76 },
+  { brawler_name = "Melodie", score = 0.73 },
+  { brawler_name = "Mandy", score = 0.70 },
+  { brawler_name = "Gray", score = 0.66 },
+]
+
+[[maps]]
+map_name = "Out in the Open"
+mode = "knockout"
+in_ranked = true
+picks = [
+  { brawler_name = "Piper", score = 0.92 },
+  { brawler_name = "Mandy", score = 0.88 },
+  { brawler_name = "Belle", score = 0.85 },
+  { brawler_name = "Angelo", score = 0.82 },
+  { brawler_name = "Byron", score = 0.79 },
+  { brawler_name = "Kenji", score = 0.75 },
+  { brawler_name = "Nani", score = 0.71 },
+  { brawler_name = "Crow", score = 0.68 },
+]
+
+# Non-Ranked starter map (kept for non-Ranked test coverage)
+
+[[maps]]
+map_name = "Goldarm Gulch"
+mode = "knockout"
+in_ranked = false
+picks = [
+  { brawler_name = "Piper", score = 0.88 },
+  { brawler_name = "Byron", score = 0.85 },
+  { brawler_name = "Kenji", score = 0.80 },
+  { brawler_name = "Crow", score = 0.69 },
 ]
 
 # Unrated scaffold — update tier/score from live meta

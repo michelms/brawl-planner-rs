@@ -118,12 +118,16 @@ pub struct MapModeMeta {
     pub map_name: String,
     pub mode: String,
     #[serde(default)]
+    pub in_ranked: bool,
+    #[serde(default)]
     pub picks: Vec<MapPickScore>,
 }
 
 /// Full meta catalog: brawler ratings plus map/mode pick scores.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct MetaCatalog {
+    #[serde(default)]
+    pub ranked_season: Option<u32>,
     #[serde(default)]
     pub brawlers: Vec<BrawlerMeta>,
     #[serde(default)]
@@ -235,4 +239,127 @@ pub struct MapRecommendation {
     pub mode: String,
     pub picks: Vec<AccountPick>,
     pub upgrade_target: Option<AccountPick>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::de::value::{
+        Error, F64Deserializer, MapDeserializer, SeqDeserializer, StrDeserializer,
+    };
+    use serde::de::{Deserialize, Deserializer, IntoDeserializer, Visitor};
+    use serde::forward_to_deserialize_any;
+
+    /// Minimal legacy-format value used to exercise `Deserialize` defaults
+    /// without adding format crates to this pure core crate.
+    #[derive(Debug)]
+    enum LegacyValue {
+        Str(&'static str),
+        F64(f64),
+        Seq(Vec<LegacyValue>),
+        Map(Vec<(&'static str, LegacyValue)>),
+    }
+
+    enum LegacyDeserializer {
+        Str(StrDeserializer<'static, Error>),
+        F64(F64Deserializer<Error>),
+        Seq(SeqDeserializer<std::vec::IntoIter<LegacyValue>, Error>),
+        Map(MapDeserializer<'static, std::vec::IntoIter<(&'static str, LegacyValue)>, Error>),
+    }
+
+    impl<'de> IntoDeserializer<'de, Error> for LegacyValue {
+        type Deserializer = LegacyDeserializer;
+
+        fn into_deserializer(self) -> LegacyDeserializer {
+            match self {
+                Self::Str(value) => LegacyDeserializer::Str(value.into_deserializer()),
+                Self::F64(value) => LegacyDeserializer::F64(value.into_deserializer()),
+                Self::Seq(values) => {
+                    LegacyDeserializer::Seq(SeqDeserializer::new(values.into_iter()))
+                }
+                Self::Map(entries) => {
+                    LegacyDeserializer::Map(MapDeserializer::new(entries.into_iter()))
+                }
+            }
+        }
+    }
+
+    impl<'de> Deserializer<'de> for LegacyDeserializer {
+        type Error = Error;
+
+        fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            match self {
+                Self::Str(deserializer) => deserializer.deserialize_any(visitor),
+                Self::F64(deserializer) => deserializer.deserialize_any(visitor),
+                Self::Seq(deserializer) => deserializer.deserialize_any(visitor),
+                Self::Map(deserializer) => deserializer.deserialize_any(visitor),
+            }
+        }
+
+        fn deserialize_enum<V>(
+            self,
+            name: &'static str,
+            variants: &'static [&'static str],
+            visitor: V,
+        ) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            match self {
+                Self::Str(deserializer) => deserializer.deserialize_enum(name, variants, visitor),
+                Self::F64(deserializer) => deserializer.deserialize_enum(name, variants, visitor),
+                Self::Seq(deserializer) => deserializer.deserialize_enum(name, variants, visitor),
+                Self::Map(deserializer) => deserializer.deserialize_enum(name, variants, visitor),
+            }
+        }
+
+        forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple
+            tuple_struct map struct identifier ignored_any
+        }
+    }
+
+    fn legacy_catalog_value() -> LegacyValue {
+        LegacyValue::Map(vec![
+            (
+                "brawlers",
+                LegacyValue::Seq(vec![LegacyValue::Map(vec![
+                    ("name", LegacyValue::Str("Shelly")),
+                    ("tier", LegacyValue::Str("A")),
+                    ("score", LegacyValue::F64(0.8)),
+                ])]),
+            ),
+            (
+                "maps",
+                LegacyValue::Seq(vec![LegacyValue::Map(vec![
+                    ("map_name", LegacyValue::Str("Legacy Map")),
+                    ("mode", LegacyValue::Str("gemGrab")),
+                    (
+                        "picks",
+                        LegacyValue::Seq(vec![LegacyValue::Map(vec![
+                            ("brawler_name", LegacyValue::Str("Shelly")),
+                            ("score", LegacyValue::F64(0.9)),
+                        ])]),
+                    ),
+                ])]),
+            ),
+        ])
+    }
+
+    #[test]
+    fn legacy_catalog_without_ranked_fields_defaults() {
+        let deserializer: LegacyDeserializer = legacy_catalog_value().into_deserializer();
+        let catalog = MetaCatalog::deserialize(deserializer)
+            .expect("deserialize legacy catalog without ranked metadata");
+
+        assert_eq!(catalog.ranked_season, None);
+        assert_eq!(catalog.brawlers.len(), 1);
+        assert_eq!(catalog.maps.len(), 1);
+        assert!(!catalog.maps[0].in_ranked);
+        assert_eq!(catalog.maps[0].map_name, "Legacy Map");
+    }
 }

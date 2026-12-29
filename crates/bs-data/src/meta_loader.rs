@@ -71,6 +71,81 @@ mod tests {
     }
 
     #[test]
+    fn workspace_meta_declares_season_52_ranked_pool() {
+        let catalog = parse_meta_catalog(include_str!("../../../content/meta.toml"))
+            .expect("parse workspace content/meta.toml");
+        validate_meta_catalog(&catalog).expect("catalog validates");
+        assert_eq!(catalog.ranked_season, Some(52));
+
+        let ranked: Vec<_> = catalog.maps.iter().filter(|map| map.in_ranked).collect();
+        assert_eq!(ranked.len(), 24);
+        for mode in [
+            "gemGrab",
+            "brawlBall",
+            "heist",
+            "bounty",
+            "hotZone",
+            "knockout",
+        ] {
+            let count = ranked.iter().filter(|map| map.mode == mode).count();
+            assert_eq!(count, 4, "mode {mode} should have 4 Ranked maps");
+        }
+        for map in &ranked {
+            assert!(
+                map.picks.len() >= 6,
+                "Ranked map '{}' has only {} picks",
+                map.map_name,
+                map.picks.len()
+            );
+        }
+        assert!(
+            catalog
+                .maps
+                .iter()
+                .any(|map| map.map_name == "Goldarm Gulch" && !map.in_ranked)
+        );
+    }
+
+    #[test]
+    fn legacy_toml_catalog_defaults_ranked_fields() {
+        let catalog = parse_meta_catalog(
+            r#"
+[[brawlers]]
+name = "Shelly"
+tier = "A"
+score = 0.8
+
+[[maps]]
+map_name = "Legacy Map"
+mode = "gemGrab"
+picks = [{ brawler_name = "Shelly", score = 0.9 }]
+"#,
+        )
+        .expect("parse legacy catalog without ranked fields");
+
+        assert_eq!(catalog.ranked_season, None);
+        assert!(!catalog.maps[0].in_ranked);
+    }
+
+    #[test]
+    fn legacy_json_catalog_defaults_ranked_fields() {
+        let catalog: bs_core::MetaCatalog = serde_json::from_str(
+            r#"{
+                "brawlers": [{"name": "Shelly", "tier": "A", "score": 0.8}],
+                "maps": [{
+                    "map_name": "Legacy Map",
+                    "mode": "gemGrab",
+                    "picks": [{"brawler_name": "Shelly", "score": 0.9}]
+                }]
+            }"#,
+        )
+        .expect("deserialize legacy JSON catalog without ranked fields");
+
+        assert_eq!(catalog.ranked_season, None);
+        assert!(!catalog.maps[0].in_ranked);
+    }
+
+    #[test]
     fn rejects_malformed_toml() {
         assert!(matches!(
             parse_meta_catalog("[[brawlers]\nname = \"Shelly\"\n"),
@@ -173,6 +248,8 @@ mod native_tests {
         assert!(!catalog.brawlers.is_empty());
         assert!(!catalog.maps.is_empty());
         validate_meta_catalog(&catalog).expect("catalog validates");
+        assert_eq!(catalog.ranked_season, Some(52));
+        assert_eq!(catalog.maps.iter().filter(|map| map.in_ranked).count(), 24);
 
         assert!(catalog.brawlers.iter().any(|b| b.name == "Spike"));
         assert!(catalog.brawlers.iter().any(|b| b.name == "Nita"));

@@ -388,6 +388,7 @@ pub async fn player_maps(
     }
 
     let filtered_meta = MetaCatalog {
+        ranked_season: None,
         brawlers: state.meta.brawlers.clone(),
         maps: selected_maps,
     };
