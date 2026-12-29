@@ -1,13 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::costs::{
     BUFFIE_COINS, BUFFIE_PP, GADGET_COINS, HYPER_CHARGE_COINS, MAX_BUFFIES, MAX_GEARS,
-    STAR_POWER_COINS, SUPER_RARE_GEAR_COINS, power_level_cost,
+    STAR_POWER_COINS, SUPER_RARE_GEAR_COINS, cost_to_ranked_ready, power_level_cost,
 };
 use crate::error::CoreError;
 use crate::model::{
-    AccountBrawler, BrawlerMeta, MetaCatalog, MetaTier, PlayerProfile, UpgradeConfig,
-    UpgradeRecommendation, UpgradeStepKind,
+    AccountBrawler, BrawlerMeta, MapModeMeta, MetaCatalog, MetaTier, ModeCoverage, PlayerProfile,
+    RankedReadinessSummary, UpgradeConfig, UpgradeRecommendation, UpgradeStepKind, UpgradeStrategy,
 };
 
 pub(crate) struct Milestone {
@@ -229,6 +229,97 @@ fn meta_quality(tier: MetaTier, score: f64) -> f64 {
     0.6 * score + 0.4 * tier.base_score()
 }
 
+fn selected_ranked_maps(meta: &MetaCatalog) -> Vec<&MapModeMeta> {
+    let flagged: Vec<&MapModeMeta> = meta.maps.iter().filter(|map| map.in_ranked).collect();
+    if flagged.is_empty() {
+        meta.maps.iter().collect()
+    } else {
+        flagged
+    }
+}
+
+fn ranked_tier_multiplier(tier: MetaTier) -> f64 {
+    match tier {
+        MetaTier::S => 1.5,
+        MetaTier::A => 1.25,
+        MetaTier::B => 0.85,
+        MetaTier::C => 0.45,
+        MetaTier::D => 0.15,
+    }
+}
+
+fn mode_display_label(mode: &str) -> String {
+    match mode {
+        "gemGrab" => "Gem Grab".to_string(),
+        "brawlBall" => "Brawl Ball".to_string(),
+        "hotZone" => "Hot Zone".to_string(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut label = first.to_uppercase().collect::<String>();
+                    label.push_str(chars.as_str());
+                    label
+                }
+                None => String::new(),
+            }
+        }
+    }
+}
+
+/// Summarize owned Power 11 coverage across the Ranked map pool.
+pub fn ranked_readiness_summary(
+    player: &PlayerProfile,
+    meta: &MetaCatalog,
+) -> RankedReadinessSummary {
+    let p11_count = player
+        .brawlers
+        .iter()
+        .filter(|brawler| brawler.power_level >= 11)
+        .count();
+    let p11_names: HashSet<&str> = player
+        .brawlers
+        .iter()
+        .filter(|brawler| brawler.power_level >= 11)
+        .map(|brawler| brawler.name.as_str())
+        .collect();
+
+    let mut by_mode: BTreeMap<&str, (HashSet<&str>, usize)> = BTreeMap::new();
+    for map in selected_ranked_maps(meta) {
+        let entry = by_mode
+            .entry(map.mode.as_str())
+            .or_insert_with(|| (HashSet::new(), 0));
+        entry.1 += 1;
+        for pick in &map.picks {
+            if p11_names.contains(pick.brawler_name.as_str()) {
+                entry.0.insert(pick.brawler_name.as_str());
+            }
+        }
+    }
+
+    let mode_coverage: Vec<ModeCoverage> = by_mode
+        .into_iter()
+        .map(|(mode, (ready_names, total_ranked_maps))| ModeCoverage {
+            mode: mode.to_string(),
+            ready_p11_count: ready_names.len(),
+            total_ranked_maps,
+        })
+        .collect();
+    let modes_covered = mode_coverage
+        .iter()
+        .filter(|coverage| coverage.ready_p11_count >= 1)
+        .count();
+    let total_ranked_modes = mode_coverage.len();
+
+    RankedReadinessSummary {
+        p11_count,
+        diamond_target: 12,
+        modes_covered,
+        total_ranked_modes,
+        mode_coverage,
+    }
+}
+
 /// Rank the next actionable upgrade for each owned brawler by deterministic ROI.
 pub fn rank_upgrades(
     player: &PlayerProfile,
@@ -255,67 +346,251 @@ pub fn rank_upgrades(
         .map(|brawler| (brawler.name.as_str(), brawler))
         .collect();
 
-    let mut recommendations = Vec::new();
+    match config.strategy {
+        UpgradeStrategy::ResourceEfficiency => {
+            let mut recommendations = Vec::new();
 
-    for brawler in &player.brawlers {
-        let Some(milestone) = next_milestone(brawler, config.include_buffies) else {
-            continue;
-        };
-        let meta_entry = meta_by_name.get(brawler.name.as_str()).copied();
-        let (is_rated, tier, meta_score) = match meta_entry {
-            Some(entry) if entry.rated => (true, entry.tier, entry.score),
-            _ => {
-                if !config.include_unrated {
+            for brawler in &player.brawlers {
+                let Some(milestone) = next_milestone(brawler, config.include_buffies) else {
                     continue;
-                }
-                (
-                    false,
-                    meta_entry.map_or(MetaTier::default(), |entry| entry.tier),
-                    config.unrated_score,
-                )
+                };
+                let meta_entry = meta_by_name.get(brawler.name.as_str()).copied();
+                let (is_rated, tier, meta_score) = match meta_entry {
+                    Some(entry) if entry.rated => (true, entry.tier, entry.score),
+                    _ => {
+                        if !config.include_unrated {
+                            continue;
+                        }
+                        (
+                            false,
+                            meta_entry.map_or(MetaTier::default(), |entry| entry.tier),
+                            config.unrated_score,
+                        )
+                    }
+                };
+
+                let weighted_cost = f64::from(milestone.coin_cost) * config.coin_weight
+                    + f64::from(milestone.pp_cost) * config.pp_weight;
+                let denominator = if weighted_cost > 0.0 {
+                    weighted_cost
+                } else {
+                    1.0
+                };
+                let coverage = coverage_count(meta, &brawler.name);
+                let coverage_bonus = 0.05 * coverage as f64;
+                let value = (meta_quality(tier, meta_score) + coverage_bonus) * milestone.gain;
+                let roi_score = value / denominator;
+
+                recommendations.push(UpgradeRecommendation {
+                    brawler_name: brawler.name.clone(),
+                    brawler_id: brawler.id,
+                    tier,
+                    is_rated,
+                    step: milestone.kind,
+                    current_power: brawler.power_level.clamp(1, 11),
+                    target_power: milestone.target_power,
+                    coin_cost: milestone.coin_cost,
+                    pp_cost: milestone.pp_cost,
+                    weighted_cost,
+                    meta_score,
+                    mode_coverage: coverage,
+                    milestone_gain: milestone.gain,
+                    roi_score,
+                    affordable_now: config.is_affordable(milestone.coin_cost, milestone.pp_cost),
+                    reasons: Vec::new(),
+                    ranked_maps_strong: 0,
+                });
             }
-        };
 
-        let weighted_cost = f64::from(milestone.coin_cost) * config.coin_weight
-            + f64::from(milestone.pp_cost) * config.pp_weight;
-        let denominator = if weighted_cost > 0.0 {
-            weighted_cost
-        } else {
-            1.0
-        };
-        let coverage = coverage_count(meta, &brawler.name);
-        let coverage_bonus = 0.05 * coverage as f64;
-        let value = (meta_quality(tier, meta_score) + coverage_bonus) * milestone.gain;
-        let roi_score = value / denominator;
+            recommendations.sort_by(|a, b| {
+                b.is_rated
+                    .cmp(&a.is_rated)
+                    .then_with(|| b.roi_score.total_cmp(&a.roi_score))
+                    .then_with(|| b.meta_score.total_cmp(&a.meta_score))
+                    .then_with(|| a.brawler_name.cmp(&b.brawler_name))
+            });
 
-        recommendations.push(UpgradeRecommendation {
-            brawler_name: brawler.name.clone(),
-            brawler_id: brawler.id,
-            tier,
-            is_rated,
-            step: milestone.kind,
-            current_power: brawler.power_level.clamp(1, 11),
-            target_power: milestone.target_power,
-            coin_cost: milestone.coin_cost,
-            pp_cost: milestone.pp_cost,
-            weighted_cost,
-            meta_score,
-            mode_coverage: coverage,
-            milestone_gain: milestone.gain,
-            roi_score,
-            affordable_now: config.is_affordable(milestone.coin_cost, milestone.pp_cost),
-        });
+            Ok(recommendations)
+        }
+        UpgradeStrategy::RankedEfficiency => {
+            let summary = ranked_readiness_summary(player, meta);
+            let ranked_maps = selected_ranked_maps(meta);
+            let total_ranked_maps = ranked_maps.len();
+            let mode_ready_counts: HashMap<&str, usize> = summary
+                .mode_coverage
+                .iter()
+                .map(|coverage| (coverage.mode.as_str(), coverage.ready_p11_count))
+                .collect();
+            let mut recommendations = Vec::new();
+
+            for brawler in &player.brawlers {
+                let meta_entry = meta_by_name.get(brawler.name.as_str()).copied();
+                let (is_rated, tier, meta_score) = match meta_entry {
+                    Some(entry) if entry.rated => (true, entry.tier, entry.score),
+                    _ => {
+                        if !config.include_unrated {
+                            continue;
+                        }
+                        (
+                            false,
+                            meta_entry.map_or(MetaTier::default(), |entry| entry.tier),
+                            config.unrated_score,
+                        )
+                    }
+                };
+
+                // The catalog exposes normalized impact via `score`; treat a
+                // strong rated score as the Hypercharge-impact threshold.
+                let require_hc = meta_entry.is_some_and(|entry| entry.rated && entry.score >= 0.5);
+                let (step, target_power, coin_cost, pp_cost, gain, is_buffie_polish) =
+                    match cost_to_ranked_ready(brawler, require_hc) {
+                        Some((coin_cost, pp_cost)) => (
+                            UpgradeStepKind::RankedReady,
+                            11,
+                            coin_cost,
+                            pp_cost,
+                            1.0,
+                            false,
+                        ),
+                        None => {
+                            let Some(milestone) = next_milestone(brawler, config.include_buffies)
+                            else {
+                                continue;
+                            };
+                            if milestone.kind != UpgradeStepKind::Buffies {
+                                continue;
+                            }
+                            (
+                                milestone.kind,
+                                milestone.target_power,
+                                milestone.coin_cost,
+                                milestone.pp_cost,
+                                milestone.gain,
+                                true,
+                            )
+                        }
+                    };
+
+                let mut ranked_maps_strong = 0usize;
+                let mut modes_for_brawler: BTreeSet<&str> = BTreeSet::new();
+                for map in &ranked_maps {
+                    if map
+                        .picks
+                        .iter()
+                        .any(|pick| pick.brawler_name == brawler.name)
+                    {
+                        ranked_maps_strong += 1;
+                        modes_for_brawler.insert(map.mode.as_str());
+                    }
+                }
+
+                let mut gap_modes: Vec<&str> = Vec::new();
+                let mut mode_gap_bonus: f64 = 0.0;
+                for &mode in &modes_for_brawler {
+                    match mode_ready_counts.get(mode).copied().unwrap_or(0) {
+                        0 => {
+                            gap_modes.push(mode);
+                            mode_gap_bonus += 0.35;
+                        }
+                        1 => mode_gap_bonus += 0.15,
+                        _ => {}
+                    }
+                }
+                mode_gap_bonus = mode_gap_bonus.min(0.80);
+                let versatility_bonus = 0.04 * (ranked_maps_strong.min(12) as f64);
+                let ranked_coverage_boost = 1.0 + versatility_bonus + mode_gap_bonus;
+                let tier_multiplier = ranked_tier_multiplier(tier);
+
+                let mut value =
+                    meta_quality(tier, meta_score) * tier_multiplier * ranked_coverage_boost * gain;
+                if is_buffie_polish
+                    && brawler.power_level >= 11
+                    && summary.p11_count < summary.diamond_target
+                {
+                    value *= 0.35;
+                }
+                if !value.is_finite() {
+                    return Err(CoreError::NonFiniteScore(format!(
+                        "ranked upgrade value for '{}' is not finite",
+                        brawler.name
+                    )));
+                }
+
+                let weighted_cost = f64::from(coin_cost) * config.coin_weight
+                    + f64::from(pp_cost) * config.pp_weight;
+                if !weighted_cost.is_finite() {
+                    return Err(CoreError::NonFiniteScore(format!(
+                        "ranked upgrade weighted_cost for '{}' is not finite",
+                        brawler.name
+                    )));
+                }
+                let denominator = if weighted_cost > 0.0 {
+                    weighted_cost
+                } else {
+                    1.0
+                };
+                let roi_score = value / denominator;
+                if !roi_score.is_finite() {
+                    return Err(CoreError::NonFiniteScore(format!(
+                        "ranked upgrade roi for '{}' is not finite",
+                        brawler.name
+                    )));
+                }
+
+                let mut reasons = Vec::new();
+                if is_rated {
+                    reasons.push(format!("{:?}-Tier meta", tier));
+                } else {
+                    reasons.push("Unrated fallback".to_string());
+                }
+                if ranked_maps_strong > 0 {
+                    reasons.push(format!(
+                        "Strong on {ranked_maps_strong}/{total_ranked_maps} Ranked maps"
+                    ));
+                }
+                if !gap_modes.is_empty() {
+                    let labels: Vec<String> = gap_modes
+                        .iter()
+                        .map(|mode| mode_display_label(mode))
+                        .collect();
+                    reasons.push(format!("Fills {} gap", labels.join(" & ")));
+                }
+                if is_buffie_polish {
+                    reasons.push("Already Ranked-ready — Buffie polish".to_string());
+                } else if require_hc && !brawler.owned_hypercharge {
+                    reasons.push("Includes Hypercharge".to_string());
+                }
+
+                recommendations.push(UpgradeRecommendation {
+                    brawler_name: brawler.name.clone(),
+                    brawler_id: brawler.id,
+                    tier,
+                    is_rated,
+                    step,
+                    current_power: brawler.power_level.clamp(1, 11),
+                    target_power,
+                    coin_cost,
+                    pp_cost,
+                    weighted_cost,
+                    meta_score,
+                    mode_coverage: ranked_maps_strong,
+                    milestone_gain: gain,
+                    roi_score,
+                    affordable_now: config.is_affordable(coin_cost, pp_cost),
+                    reasons,
+                    ranked_maps_strong,
+                });
+            }
+
+            recommendations.sort_by(|a, b| {
+                b.roi_score
+                    .total_cmp(&a.roi_score)
+                    .then_with(|| a.brawler_name.cmp(&b.brawler_name))
+            });
+
+            Ok(recommendations)
+        }
     }
-
-    recommendations.sort_by(|a, b| {
-        b.is_rated
-            .cmp(&a.is_rated)
-            .then_with(|| b.roi_score.total_cmp(&a.roi_score))
-            .then_with(|| b.meta_score.total_cmp(&a.meta_score))
-            .then_with(|| a.brawler_name.cmp(&b.brawler_name))
-    });
-
-    Ok(recommendations)
 }
 
 #[cfg(test)]
@@ -879,5 +1154,615 @@ mod tests {
                 assert!(matches!(result, Err(CoreError::InvalidMetaConfig(_))));
             }
         }
+    }
+
+    fn ranked_config() -> UpgradeConfig {
+        UpgradeConfig {
+            strategy: UpgradeStrategy::RankedEfficiency,
+            ..UpgradeConfig::default()
+        }
+    }
+
+    #[test]
+    fn resource_efficiency_preserves_legacy_ordering_and_fields() {
+        let mut bruiser = brawler("Bruiser", 10);
+        bruiser.owned_gadget = true;
+        bruiser.owned_star_power = true;
+        bruiser.owned_hypercharge = true;
+        let sniper = brawler("Sniper", 6);
+
+        let player = PlayerProfile {
+            player_tag: String::new(),
+            name: String::new(),
+            brawlers: vec![bruiser, sniper],
+        };
+        let meta = MetaCatalog {
+            ranked_season: Some(52),
+            brawlers: vec![
+                meta_brawler("Sniper", MetaTier::S, 0.95),
+                meta_brawler("Bruiser", MetaTier::D, 0.15),
+            ],
+            maps: vec![],
+        };
+
+        let config = UpgradeConfig::default();
+        assert_eq!(config.strategy, UpgradeStrategy::ResourceEfficiency);
+        let recs = rank_upgrades(&player, &meta, &config).expect("valid");
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[0].brawler_name, "Sniper");
+        assert_eq!(recs[0].step, UpgradeStepKind::PowerTo7Gadget);
+        assert_eq!(recs[0].coin_cost, 1_480);
+        assert_eq!(recs[0].pp_cost, 210);
+        assert!(recs[0].reasons.is_empty());
+        assert_eq!(recs[0].ranked_maps_strong, 0);
+        assert_eq!(recs[1].brawler_name, "Bruiser");
+        assert!(recs[1].reasons.is_empty());
+        assert_eq!(recs[1].ranked_maps_strong, 0);
+
+        let explicit = UpgradeConfig {
+            strategy: UpgradeStrategy::ResourceEfficiency,
+            ..UpgradeConfig::default()
+        };
+        let explicit_recs = rank_upgrades(&player, &meta, &explicit).expect("valid");
+        assert_eq!(recs, explicit_recs);
+    }
+
+    #[test]
+    fn ranked_efficiency_s_tier_flex_beats_cheap_c_d_p10() {
+        let flex = AccountBrawler {
+            name: "Flex".to_string(),
+            id: 1,
+            power_level: 8,
+            owned_gadget: true,
+            owned_star_power: false,
+            owned_gears: 0,
+            owned_hypercharge: false,
+            buffies: BuffieState::default(),
+        };
+        let cheap = AccountBrawler {
+            name: "Cheap".to_string(),
+            id: 2,
+            power_level: 10,
+            owned_gadget: true,
+            owned_star_power: true,
+            owned_gears: 2,
+            owned_hypercharge: false,
+            buffies: BuffieState::default(),
+        };
+        let player = PlayerProfile {
+            player_tag: String::new(),
+            name: String::new(),
+            brawlers: vec![cheap.clone(), flex.clone()],
+        };
+        let meta = MetaCatalog {
+            ranked_season: Some(52),
+            brawlers: vec![
+                meta_brawler("Flex", MetaTier::S, 0.95),
+                meta_brawler("Cheap", MetaTier::C, 0.40),
+            ],
+            maps: vec![MapModeMeta {
+                in_ranked: true,
+                map_name: "Ranked Map".to_string(),
+                mode: "gemGrab".to_string(),
+                picks: vec![
+                    MapPickScore {
+                        brawler_name: "Flex".to_string(),
+                        score: 0.90,
+                    },
+                    MapPickScore {
+                        brawler_name: "Cheap".to_string(),
+                        score: 0.75,
+                    },
+                ],
+            }],
+        };
+
+        let recs = rank_upgrades(&player, &meta, &ranked_config()).expect("valid ranked");
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[0].brawler_name, "Flex");
+        assert_eq!(recs[0].step, UpgradeStepKind::RankedReady);
+        assert_eq!(recs[0].current_power, 8);
+        assert_eq!(recs[0].target_power, 11);
+        let (flex_coin, flex_pp) = cost_to_ranked_ready(&flex, true).expect("flex cost");
+        assert_eq!(recs[0].coin_cost, flex_coin);
+        assert_eq!(recs[0].pp_cost, flex_pp);
+        assert_eq!(recs[0].ranked_maps_strong, 1);
+        assert!(recs[0].reasons.iter().any(|reason| reason == "S-Tier meta"));
+        assert!(
+            recs[0]
+                .reasons
+                .iter()
+                .any(|reason| reason == "Includes Hypercharge")
+        );
+        assert!(
+            recs[0]
+                .reasons
+                .iter()
+                .any(|reason| reason == "Strong on 1/1 Ranked maps")
+        );
+
+        assert_eq!(recs[1].brawler_name, "Cheap");
+        assert_eq!(recs[1].step, UpgradeStepKind::RankedReady);
+        assert_eq!(recs[1].coin_cost, 2_800);
+        assert_eq!(recs[1].pp_cost, 1_440);
+        assert!(recs[1].roi_score < recs[0].roi_score);
+        assert!(
+            recs[1]
+                .reasons
+                .iter()
+                .all(|reason| reason != "Includes Hypercharge")
+        );
+    }
+
+    #[test]
+    fn ranked_efficiency_mode_gap_boost_ranks_zero_p11_mode_first() {
+        let gap = AccountBrawler {
+            name: "Gap".to_string(),
+            id: 1,
+            power_level: 9,
+            owned_gadget: true,
+            owned_star_power: true,
+            owned_gears: 0,
+            owned_hypercharge: false,
+            buffies: BuffieState::default(),
+        };
+        let covered = AccountBrawler {
+            name: "Covered".to_string(),
+            ..gap.clone()
+        };
+        let anchor_one = AccountBrawler {
+            name: "AnchorOne".to_string(),
+            id: 10,
+            power_level: 11,
+            owned_gadget: true,
+            owned_star_power: true,
+            owned_gears: 2,
+            owned_hypercharge: true,
+            buffies: BuffieState::new(3),
+        };
+        let anchor_two = AccountBrawler {
+            name: "AnchorTwo".to_string(),
+            id: 11,
+            ..anchor_one.clone()
+        };
+        let player = PlayerProfile {
+            player_tag: String::new(),
+            name: String::new(),
+            brawlers: vec![covered, gap, anchor_one, anchor_two],
+        };
+        let meta = MetaCatalog {
+            ranked_season: Some(52),
+            brawlers: vec![
+                meta_brawler("Gap", MetaTier::S, 0.90),
+                meta_brawler("Covered", MetaTier::S, 0.90),
+                meta_brawler("AnchorOne", MetaTier::A, 0.80),
+                meta_brawler("AnchorTwo", MetaTier::A, 0.80),
+            ],
+            maps: vec![
+                MapModeMeta {
+                    in_ranked: true,
+                    map_name: "Bounty Map".to_string(),
+                    mode: "bounty".to_string(),
+                    picks: vec![MapPickScore {
+                        brawler_name: "Gap".to_string(),
+                        score: 0.85,
+                    }],
+                },
+                MapModeMeta {
+                    in_ranked: true,
+                    map_name: "Knockout Map".to_string(),
+                    mode: "knockout".to_string(),
+                    picks: vec![
+                        MapPickScore {
+                            brawler_name: "Covered".to_string(),
+                            score: 0.85,
+                        },
+                        MapPickScore {
+                            brawler_name: "AnchorOne".to_string(),
+                            score: 0.90,
+                        },
+                        MapPickScore {
+                            brawler_name: "AnchorTwo".to_string(),
+                            score: 0.90,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        let recs = rank_upgrades(&player, &meta, &ranked_config()).expect("valid ranked");
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[0].brawler_name, "Gap");
+        assert_eq!(recs[1].brawler_name, "Covered");
+        assert!(recs[0].roi_score > recs[1].roi_score);
+        assert_eq!(recs[0].ranked_maps_strong, 1);
+        assert_eq!(recs[1].ranked_maps_strong, 1);
+        assert!(
+            recs[0]
+                .reasons
+                .iter()
+                .any(|reason| reason == "Fills Bounty gap")
+        );
+        assert!(
+            recs[1]
+                .reasons
+                .iter()
+                .all(|reason| !reason.starts_with("Fills "))
+        );
+    }
+
+    #[test]
+    fn ranked_efficiency_p11_unlock_beats_buffie_polish_before_twelve() {
+        let new_star = AccountBrawler {
+            name: "NewStar".to_string(),
+            id: 1,
+            power_level: 10,
+            owned_gadget: true,
+            owned_star_power: true,
+            owned_gears: 2,
+            owned_hypercharge: false,
+            buffies: BuffieState::default(),
+        };
+        let polish = AccountBrawler {
+            name: "Polish".to_string(),
+            id: 2,
+            power_level: 11,
+            owned_gadget: true,
+            owned_star_power: true,
+            owned_gears: 2,
+            owned_hypercharge: true,
+            buffies: BuffieState::new(2),
+        };
+        let player = PlayerProfile {
+            player_tag: String::new(),
+            name: String::new(),
+            brawlers: vec![polish, new_star.clone()],
+        };
+        let meta = MetaCatalog {
+            ranked_season: Some(52),
+            brawlers: vec![
+                meta_brawler("NewStar", MetaTier::A, 0.80),
+                meta_brawler("Polish", MetaTier::S, 1.00),
+            ],
+            maps: vec![],
+        };
+
+        let recs = rank_upgrades(&player, &meta, &ranked_config()).expect("valid ranked");
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[0].brawler_name, "NewStar");
+        assert_eq!(recs[0].step, UpgradeStepKind::RankedReady);
+        assert_eq!(recs[0].target_power, 11);
+        let (coin, pp) = cost_to_ranked_ready(&new_star, true).expect("new star cost");
+        assert_eq!(recs[0].coin_cost, coin);
+        assert_eq!(recs[0].pp_cost, pp);
+        assert!(
+            recs[0]
+                .reasons
+                .iter()
+                .any(|reason| reason == "Includes Hypercharge")
+        );
+
+        assert_eq!(recs[1].brawler_name, "Polish");
+        assert_eq!(recs[1].step, UpgradeStepKind::Buffies);
+        assert_eq!(recs[1].coin_cost, 1_000);
+        assert_eq!(recs[1].pp_cost, 2_000);
+        assert!(
+            recs[1]
+                .reasons
+                .iter()
+                .any(|reason| reason == "Already Ranked-ready — Buffie polish")
+        );
+        assert!(recs[0].roi_score > recs[1].roi_score);
+    }
+
+    #[test]
+    fn ranked_readiness_summary_counts_distinct_p11_coverage() {
+        let meta = MetaCatalog {
+            ranked_season: Some(52),
+            brawlers: vec![],
+            maps: vec![
+                MapModeMeta {
+                    in_ranked: true,
+                    map_name: "Gem A".to_string(),
+                    mode: "gemGrab".to_string(),
+                    picks: vec![
+                        MapPickScore {
+                            brawler_name: "P11A".to_string(),
+                            score: 0.9,
+                        },
+                        MapPickScore {
+                            brawler_name: "P11B".to_string(),
+                            score: 0.8,
+                        },
+                        MapPickScore {
+                            brawler_name: "Low".to_string(),
+                            score: 0.7,
+                        },
+                    ],
+                },
+                MapModeMeta {
+                    in_ranked: true,
+                    map_name: "Gem B".to_string(),
+                    mode: "gemGrab".to_string(),
+                    picks: vec![MapPickScore {
+                        brawler_name: "P11A".to_string(),
+                        score: 0.9,
+                    }],
+                },
+                MapModeMeta {
+                    in_ranked: true,
+                    map_name: "Bounty A".to_string(),
+                    mode: "bounty".to_string(),
+                    picks: vec![MapPickScore {
+                        brawler_name: "P11B".to_string(),
+                        score: 0.9,
+                    }],
+                },
+                MapModeMeta {
+                    in_ranked: true,
+                    map_name: "Knockout A".to_string(),
+                    mode: "knockout".to_string(),
+                    picks: vec![MapPickScore {
+                        brawler_name: "Low".to_string(),
+                        score: 0.9,
+                    }],
+                },
+                MapModeMeta {
+                    in_ranked: false,
+                    map_name: "Casual Heist".to_string(),
+                    mode: "heist".to_string(),
+                    picks: vec![MapPickScore {
+                        brawler_name: "P11A".to_string(),
+                        score: 0.9,
+                    }],
+                },
+            ],
+        };
+        let player = PlayerProfile {
+            player_tag: String::new(),
+            name: String::new(),
+            brawlers: vec![
+                AccountBrawler {
+                    name: "P11A".to_string(),
+                    id: 1,
+                    power_level: 11,
+                    owned_gadget: false,
+                    owned_star_power: false,
+                    owned_gears: 0,
+                    owned_hypercharge: false,
+                    buffies: BuffieState::default(),
+                },
+                AccountBrawler {
+                    name: "P11B".to_string(),
+                    id: 2,
+                    power_level: 11,
+                    owned_gadget: false,
+                    owned_star_power: false,
+                    owned_gears: 0,
+                    owned_hypercharge: false,
+                    buffies: BuffieState::default(),
+                },
+                AccountBrawler {
+                    name: "P11Unused".to_string(),
+                    id: 3,
+                    power_level: 11,
+                    owned_gadget: false,
+                    owned_star_power: false,
+                    owned_gears: 0,
+                    owned_hypercharge: false,
+                    buffies: BuffieState::default(),
+                },
+                AccountBrawler {
+                    name: "Low".to_string(),
+                    id: 4,
+                    power_level: 10,
+                    owned_gadget: false,
+                    owned_star_power: false,
+                    owned_gears: 0,
+                    owned_hypercharge: false,
+                    buffies: BuffieState::default(),
+                },
+            ],
+        };
+
+        let summary = ranked_readiness_summary(&player, &meta);
+        assert_eq!(summary.p11_count, 3);
+        assert_eq!(summary.diamond_target, 12);
+        assert_eq!(summary.modes_covered, 2);
+        assert_eq!(summary.total_ranked_modes, 3);
+        assert_eq!(
+            summary.mode_coverage,
+            vec![
+                ModeCoverage {
+                    mode: "bounty".to_string(),
+                    ready_p11_count: 1,
+                    total_ranked_maps: 1,
+                },
+                ModeCoverage {
+                    mode: "gemGrab".to_string(),
+                    ready_p11_count: 2,
+                    total_ranked_maps: 2,
+                },
+                ModeCoverage {
+                    mode: "knockout".to_string(),
+                    ready_p11_count: 0,
+                    total_ranked_maps: 1,
+                },
+            ]
+        );
+
+        let fallback_meta = MetaCatalog {
+            ranked_season: None,
+            brawlers: vec![],
+            maps: meta
+                .maps
+                .iter()
+                .cloned()
+                .map(|mut map| {
+                    map.in_ranked = false;
+                    map
+                })
+                .collect(),
+        };
+        let fallback = ranked_readiness_summary(&player, &fallback_meta);
+        assert_eq!(fallback.total_ranked_modes, 4);
+        assert_eq!(
+            fallback
+                .mode_coverage
+                .iter()
+                .map(|m| m.total_ranked_maps)
+                .sum::<usize>(),
+            5
+        );
+    }
+
+    #[derive(Debug)]
+    enum LegacyConfigValue {
+        F64(f64),
+        Bool(bool),
+    }
+
+    impl<'de> serde::de::IntoDeserializer<'de, serde::de::value::Error> for LegacyConfigValue {
+        type Deserializer = LegacyConfigValue;
+
+        fn into_deserializer(self) -> Self {
+            self
+        }
+    }
+
+    impl<'de> serde::de::Deserializer<'de> for LegacyConfigValue {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: serde::de::Visitor<'de>,
+        {
+            match self {
+                Self::F64(value) => visitor.visit_f64(value),
+                Self::Bool(value) => visitor.visit_bool(value),
+            }
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple
+            tuple_struct map struct identifier ignored_any enum
+        }
+    }
+
+    #[test]
+    fn legacy_upgrade_config_without_strategy_defaults_to_resource_efficiency() {
+        use serde::Deserialize;
+
+        let entries = vec![
+            ("coin_weight", LegacyConfigValue::F64(1.0)),
+            ("pp_weight", LegacyConfigValue::F64(2.0)),
+            ("include_buffies", LegacyConfigValue::Bool(true)),
+        ];
+        let deserializer = serde::de::value::MapDeserializer::<_, serde::de::value::Error>::new(
+            entries.into_iter(),
+        );
+        let config = UpgradeConfig::deserialize(deserializer)
+            .expect("deserialize legacy config without strategy");
+        assert_eq!(config.strategy, UpgradeStrategy::ResourceEfficiency);
+        assert_eq!(config.coin_weight, 1.0);
+        assert_eq!(config.pp_weight, 2.0);
+        assert!(config.include_buffies);
+        assert!(config.include_unrated);
+        assert_eq!(config.unrated_score, 0.5);
+    }
+
+    #[test]
+    fn ranked_readiness_summary_matches_season_52_24_map_shape() {
+        let modes = [
+            "gemGrab",
+            "brawlBall",
+            "heist",
+            "bounty",
+            "hotZone",
+            "knockout",
+        ];
+        let mut maps = Vec::new();
+        for mode in modes {
+            for index in 0..4 {
+                let mut picks = vec![MapPickScore {
+                    brawler_name: "Low".to_string(),
+                    score: 0.5,
+                }];
+                if index < 2 {
+                    picks.push(MapPickScore {
+                        brawler_name: "Anchor".to_string(),
+                        score: 0.9,
+                    });
+                }
+                maps.push(MapModeMeta {
+                    in_ranked: true,
+                    map_name: format!("{mode}-{index}"),
+                    mode: mode.to_string(),
+                    picks,
+                });
+            }
+        }
+        maps.push(MapModeMeta {
+            in_ranked: false,
+            map_name: "Goldarm Gulch".to_string(),
+            mode: "knockout".to_string(),
+            picks: vec![MapPickScore {
+                brawler_name: "Anchor".to_string(),
+                score: 0.9,
+            }],
+        });
+        let meta = MetaCatalog {
+            ranked_season: Some(52),
+            brawlers: vec![],
+            maps,
+        };
+        let player = PlayerProfile {
+            player_tag: String::new(),
+            name: String::new(),
+            brawlers: vec![
+                AccountBrawler {
+                    name: "Anchor".to_string(),
+                    id: 1,
+                    power_level: 11,
+                    owned_gadget: false,
+                    owned_star_power: false,
+                    owned_gears: 0,
+                    owned_hypercharge: false,
+                    buffies: BuffieState::default(),
+                },
+                AccountBrawler {
+                    name: "Low".to_string(),
+                    id: 2,
+                    power_level: 10,
+                    owned_gadget: false,
+                    owned_star_power: false,
+                    owned_gears: 0,
+                    owned_hypercharge: false,
+                    buffies: BuffieState::default(),
+                },
+            ],
+        };
+
+        let summary = ranked_readiness_summary(&player, &meta);
+        assert_eq!(summary.p11_count, 1);
+        assert_eq!(summary.diamond_target, 12);
+        assert_eq!(summary.modes_covered, 6);
+        assert_eq!(summary.total_ranked_modes, 6);
+        assert_eq!(summary.mode_coverage.len(), 6);
+        assert!(
+            summary
+                .mode_coverage
+                .iter()
+                .all(|coverage| coverage.ready_p11_count == 1 && coverage.total_ranked_maps == 4)
+        );
+        assert_eq!(
+            summary
+                .mode_coverage
+                .iter()
+                .map(|coverage| coverage.total_ranked_maps)
+                .sum::<usize>(),
+            24
+        );
     }
 }

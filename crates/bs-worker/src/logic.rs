@@ -610,6 +610,7 @@ pub fn compute_plan(
         include_buffies: query.include_buffies,
         include_unrated: query.include_unrated,
         unrated_score: 0.5,
+        strategy: Default::default(),
     };
     let mut recommendations =
         bs_core::rank_upgrades(&player, meta, &config).map_err(ApiError::from_core)?;

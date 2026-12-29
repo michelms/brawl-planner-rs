@@ -740,6 +740,8 @@ mod tests {
             milestone_gain: 0.9,
             roi_score,
             affordable_now,
+            reasons: Vec::new(),
+            ranked_maps_strong: 0,
         }
     }
 
