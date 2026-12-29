@@ -64,10 +64,14 @@ class AnalysisState {
 }
 
 class AnalysisNotifier extends Notifier<AnalysisState> {
+  int _planRequestSerial = 0;
+
   @override
   AnalysisState build() => const AnalysisState();
 
   Future<void> analyze(PlanRequest request) async {
+    final serial = ++_planRequestSerial;
+    final strategy = ref.read(upgradeStrategyProvider);
     final client = ref.read(bsApiClientProvider);
     state = AnalysisState(request: request, isLoading: true);
     try {
@@ -80,7 +84,9 @@ class AnalysisNotifier extends Notifier<AnalysisState> {
         includeBuffies: request.includeBuffies,
         includeUnrated: request.includeUnrated,
         top: 0,
+        strategy: strategy,
       );
+      if (serial != _planRequestSerial) return;
 
       var metadata = const <int, BrawlerMetadata>{};
       try {
@@ -89,6 +95,7 @@ class AnalysisNotifier extends Notifier<AnalysisState> {
       } catch (_) {
         // Metadata only decorates rows; keep the plan usable offline.
       }
+      if (serial != _planRequestSerial) return;
 
       PlayerMapsResponse? maps;
       String? mapsError;
@@ -102,6 +109,7 @@ class AnalysisNotifier extends Notifier<AnalysisState> {
       } catch (error) {
         mapsError = safeErrorMessage(error);
       }
+      if (serial != _planRequestSerial) return;
 
       state = AnalysisState(
         request: request,
@@ -112,8 +120,72 @@ class AnalysisNotifier extends Notifier<AnalysisState> {
         mapsView: MapsViewMode.ranked,
       );
     } catch (error) {
+      if (serial != _planRequestSerial) return;
       state = AnalysisState(
         request: request,
+        errorMessage: safeErrorMessage(error),
+      );
+    }
+  }
+
+  AnalysisState _withPlan(
+    AnalysisState current, {
+    required bool isLoading,
+    required PlayerPlanResponse? plan,
+    required String? errorMessage,
+  }) {
+    return AnalysisState(
+      request: current.request,
+      isLoading: isLoading,
+      errorMessage: errorMessage,
+      plan: plan,
+      metadata: current.metadata,
+      maps: current.maps,
+      mapsLoading: current.mapsLoading,
+      mapsError: current.mapsError,
+      mapsView: current.mapsView,
+      mapsMode: current.mapsMode,
+    );
+  }
+
+  Future<void> refreshPlan() async {
+    final current = state;
+    final request = current.request;
+    if (request == null) return;
+    final serial = ++_planRequestSerial;
+    final strategy = ref.read(upgradeStrategyProvider);
+    final client = ref.read(bsApiClientProvider);
+    state = _withPlan(
+      current,
+      isLoading: true,
+      plan: current.plan,
+      errorMessage: current.errorMessage,
+    );
+    try {
+      final plan = await client.playerPlan(
+        request.tag,
+        coins: request.coins,
+        pp: request.pp,
+        coinWeight: 1.0,
+        ppWeight: request.ppWeight,
+        includeBuffies: request.includeBuffies,
+        includeUnrated: request.includeUnrated,
+        top: 0,
+        strategy: strategy,
+      );
+      if (serial != _planRequestSerial) return;
+      state = _withPlan(
+        current,
+        isLoading: false,
+        plan: plan,
+        errorMessage: null,
+      );
+    } catch (error) {
+      if (serial != _planRequestSerial) return;
+      state = _withPlan(
+        current,
+        isLoading: false,
+        plan: current.plan,
         errorMessage: safeErrorMessage(error),
       );
     }

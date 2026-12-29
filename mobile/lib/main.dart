@@ -8,9 +8,13 @@ import 'core/providers.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final config = await ApiConfig.load();
+  final strategy = await loadUpgradeStrategy();
   runApp(
     ProviderScope(
-      overrides: [initialApiConfigProvider.overrideWithValue(config)],
+      overrides: [
+        initialApiConfigProvider.overrideWithValue(config),
+        initialUpgradeStrategyProvider.overrideWithValue(strategy),
+      ],
       child: const BsApp(),
     ),
   );

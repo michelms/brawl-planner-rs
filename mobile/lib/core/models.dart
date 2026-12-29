@@ -41,6 +41,23 @@ enum MapPool {
   String toString() => value;
 }
 
+/// Upgrade ranking strategy values accepted by `/api/v1/players/{tag}/plan`.
+enum UpgradeStrategy {
+  resourceEfficiency('resource_efficiency'),
+  rankedEfficiency('ranked_efficiency');
+
+  const UpgradeStrategy(this.value);
+
+  final String value;
+
+  static UpgradeStrategy fromJson(Object? raw) => raw == 'ranked_efficiency'
+      ? UpgradeStrategy.rankedEfficiency
+      : UpgradeStrategy.resourceEfficiency;
+
+  @override
+  String toString() => value;
+}
+
 class ApiErrorResponse {
   const ApiErrorResponse({required this.error, required this.code});
 
@@ -303,6 +320,8 @@ class UpgradeRecommendation {
     required this.milestoneGain,
     required this.roiScore,
     required this.affordableNow,
+    this.reasons = const <String>[],
+    this.rankedMapsStrong = 0,
   });
 
   final String brawlerName;
@@ -320,8 +339,15 @@ class UpgradeRecommendation {
   final double milestoneGain;
   final double roiScore;
   final bool affordableNow;
+  final List<String> reasons;
+  final int rankedMapsStrong;
 
   factory UpgradeRecommendation.fromJson(Map<String, dynamic> json) {
+    final reasons = _asList(json['reasons'])
+        .whereType<String>()
+        .map((reason) => reason.trim())
+        .where((reason) => reason.isNotEmpty)
+        .toList();
     return UpgradeRecommendation(
       brawlerName: _asString(json['brawler_name']),
       brawlerId: _asInt(json['brawler_id']),
@@ -338,6 +364,8 @@ class UpgradeRecommendation {
       milestoneGain: _asDouble(json['milestone_gain']),
       roiScore: _asDouble(json['roi_score']),
       affordableNow: _asBool(json['affordable_now']),
+      reasons: List.unmodifiable(reasons),
+      rankedMapsStrong: _asInt(json['ranked_maps_strong']),
     );
   }
 }
@@ -371,6 +399,59 @@ class BudgetView {
   }
 }
 
+class ModeCoverage {
+  const ModeCoverage({
+    required this.mode,
+    required this.readyP11Count,
+    required this.totalRankedMaps,
+  });
+
+  final String mode;
+  final int readyP11Count;
+  final int totalRankedMaps;
+
+  factory ModeCoverage.fromJson(Map<String, dynamic> json) {
+    return ModeCoverage(
+      mode: _asString(json['mode']),
+      readyP11Count: _asInt(json['ready_p11_count']),
+      totalRankedMaps: _asInt(json['total_ranked_maps']),
+    );
+  }
+}
+
+class RankedReadinessSummary {
+  const RankedReadinessSummary({
+    required this.p11Count,
+    required this.diamondTarget,
+    required this.modesCovered,
+    required this.totalRankedModes,
+    this.modeCoverage = const <ModeCoverage>[],
+  });
+
+  final int p11Count;
+  final int diamondTarget;
+  final int modesCovered;
+  final int totalRankedModes;
+  final List<ModeCoverage> modeCoverage;
+
+  factory RankedReadinessSummary.fromJson(Map<String, dynamic> json) {
+    final coverage = List<ModeCoverage>.unmodifiable(
+      _asList(json['mode_coverage'])
+          .map((item) => ModeCoverage.fromJson(_asMap(item))),
+    );
+    return RankedReadinessSummary(
+      p11Count: _asInt(json['p11_count']),
+      diamondTarget: _asInt(json['diamond_target'], fallback: 12),
+      modesCovered: _asInt(json['modes_covered']),
+      totalRankedModes: _asInt(
+        json['total_ranked_modes'],
+        fallback: coverage.length,
+      ),
+      modeCoverage: coverage,
+    );
+  }
+}
+
 class PlayerPlanResponse {
   const PlayerPlanResponse({
     required this.player,
@@ -381,6 +462,8 @@ class PlayerPlanResponse {
     required this.totalSteps,
     required this.recommendations,
     required this.disclaimer,
+    this.strategy = UpgradeStrategy.resourceEfficiency,
+    this.rankedSummary,
   });
 
   final PlayerProfile player;
@@ -389,10 +472,13 @@ class PlayerPlanResponse {
   final int ratedCount;
   final int unratedCount;
   final int totalSteps;
+  final UpgradeStrategy strategy;
+  final RankedReadinessSummary? rankedSummary;
   final List<UpgradeRecommendation> recommendations;
   final String disclaimer;
 
   factory PlayerPlanResponse.fromJson(Map<String, dynamic> json) {
+    final rawSummary = json['ranked_summary'];
     return PlayerPlanResponse(
       player: PlayerProfile.fromJson(_asMap(json['player'])),
       metaBrawlerCount: _asInt(json['meta_brawler_count']),
@@ -400,6 +486,10 @@ class PlayerPlanResponse {
       ratedCount: _asInt(json['rated_count']),
       unratedCount: _asInt(json['unrated_count']),
       totalSteps: _asInt(json['total_steps']),
+      strategy: UpgradeStrategy.fromJson(json['strategy']),
+      rankedSummary: rawSummary is Map
+          ? RankedReadinessSummary.fromJson(_asMap(rawSummary))
+          : null,
       recommendations: List.unmodifiable(
         _asList(json['recommendations'])
             .map((item) => UpgradeRecommendation.fromJson(_asMap(item))),

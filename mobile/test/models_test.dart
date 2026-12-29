@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:bs_mobile/core/api_client.dart';
 import 'package:bs_mobile/core/api_config.dart';
 import 'package:bs_mobile/core/models.dart';
+import 'package:bs_mobile/core/providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -200,6 +201,8 @@ void main() {
       expect(response.ratedCount, 1);
       expect(response.unratedCount, 0);
       expect(response.totalSteps, 1);
+      expect(response.strategy, UpgradeStrategy.resourceEfficiency);
+      expect(response.rankedSummary, isNull);
       final recommendation = response.recommendations.single;
       expect(recommendation.brawlerName, 'Shelly');
       expect(recommendation.brawlerId, 1);
@@ -216,7 +219,121 @@ void main() {
       expect(recommendation.milestoneGain, 0.2);
       expect(recommendation.roiScore, 0.5);
       expect(recommendation.affordableNow, isTrue);
+      expect(recommendation.reasons, isEmpty);
+      expect(recommendation.rankedMapsStrong, 0);
       expect(response.disclaimer, 'fan content');
+    });
+
+    test('parses UpgradeStrategy values and falls back safely', () {
+      expect(
+        UpgradeStrategy.fromJson('resource_efficiency'),
+        UpgradeStrategy.resourceEfficiency,
+      );
+      expect(
+        UpgradeStrategy.fromJson('ranked_efficiency'),
+        UpgradeStrategy.rankedEfficiency,
+      );
+      expect(
+        UpgradeStrategy.fromJson('unknown'),
+        UpgradeStrategy.resourceEfficiency,
+      );
+      expect(
+        UpgradeStrategy.fromJson(null),
+        UpgradeStrategy.resourceEfficiency,
+      );
+      expect(UpgradeStrategy.resourceEfficiency.value, 'resource_efficiency');
+      expect(UpgradeStrategy.rankedEfficiency.value, 'ranked_efficiency');
+    });
+
+    test('parses ranked PlayerPlanResponse readiness summary and reasons', () {
+      final json = _decode('''
+      {
+        "player": {
+          "player_tag": "2PP0",
+          "name": "CanaryPlayer",
+          "brawlers": []
+        },
+        "meta_brawler_count": 111,
+        "budget": {
+          "coins": 50000,
+          "pp": 20000,
+          "coin_weight": 1.0,
+          "pp_weight": 2.0,
+          "include_buffies": true,
+          "include_unrated": true
+        },
+        "rated_count": 1,
+        "unrated_count": 0,
+        "total_steps": 1,
+        "strategy": "ranked_efficiency",
+        "ranked_summary": {
+          "p11_count": 4,
+          "diamond_target": 12,
+          "modes_covered": 1,
+          "total_ranked_modes": 6,
+          "mode_coverage": [
+            {
+              "mode": "gemGrab",
+              "ready_p11_count": 2,
+              "total_ranked_maps": 4
+            },
+            {
+              "mode": "bounty",
+              "ready_p11_count": 0,
+              "total_ranked_maps": 4
+            }
+          ]
+        },
+        "recommendations": [
+          {
+            "brawler_name": "Spike",
+            "brawler_id": 1,
+            "tier": "S",
+            "is_rated": true,
+            "step": "RankedReady",
+            "current_power": 10,
+            "target_power": 11,
+            "coin_cost": 7800,
+            "pp_cost": 1440,
+            "weighted_cost": 10680.0,
+            "meta_score": 0.95,
+            "mode_coverage": 8,
+            "milestone_gain": 1.0,
+            "roi_score": 0.5,
+            "affordable_now": true,
+            "reasons": ["S-Tier meta", "Strong on 8/24 Ranked maps"],
+            "ranked_maps_strong": 8
+          }
+        ],
+        "disclaimer": "fan content"
+      }
+      ''');
+      final response = PlayerPlanResponse.fromJson(json);
+      expect(response.strategy, UpgradeStrategy.rankedEfficiency);
+      final summary = response.rankedSummary;
+      expect(summary, isNotNull);
+      expect(summary!.p11Count, 4);
+      expect(summary.diamondTarget, 12);
+      expect(summary.modesCovered, 1);
+      expect(summary.totalRankedModes, 6);
+      expect(summary.modeCoverage, hasLength(2));
+      final gem = summary.modeCoverage.first;
+      expect(gem.mode, 'gemGrab');
+      expect(gem.readyP11Count, 2);
+      expect(gem.totalRankedMaps, 4);
+      final bounty = summary.modeCoverage.last;
+      expect(bounty.mode, 'bounty');
+      expect(bounty.readyP11Count, 0);
+      expect(bounty.totalRankedMaps, 4);
+
+      final recommendation = response.recommendations.single;
+      expect(recommendation.step, 'RankedReady');
+      expect(recommendation.targetPower, 11);
+      expect(recommendation.reasons, <String>[
+        'S-Tier meta',
+        'Strong on 8/24 Ranked maps',
+      ]);
+      expect(recommendation.rankedMapsStrong, 8);
     });
 
     test('parses PlayerMapsResponse with picks and upgrade target', () {
@@ -546,6 +663,18 @@ void main() {
       expect(
         prefs.getString(ApiConfig.preferencesKey),
         'https://example.workers.dev/api',
+      );
+    });
+
+    test('loads and persists UpgradeStrategy with default fallback', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      expect(await loadUpgradeStrategy(), UpgradeStrategy.resourceEfficiency);
+      await persistUpgradeStrategy(UpgradeStrategy.rankedEfficiency);
+      expect(await loadUpgradeStrategy(), UpgradeStrategy.rankedEfficiency);
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString(upgradeStrategyPreferenceKey),
+        'ranked_efficiency',
       );
     });
 

@@ -32,6 +32,9 @@ String milestoneLabel(String step) {
       return 'Missing Hypercharge';
     case 'Buffies':
       return 'Buffies';
+    case 'RankedReady':
+    case 'ranked_ready':
+      return 'Ranked Ready (P11)';
     default:
       return step.isEmpty ? 'Upgrade' : step;
   }

@@ -7,12 +7,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+const RankedReadinessSummary _sampleRankedSummary = RankedReadinessSummary(
+  p11Count: 2,
+  diamondTarget: 12,
+  modesCovered: 1,
+  totalRankedModes: 6,
+  modeCoverage: <ModeCoverage>[
+    ModeCoverage(mode: 'gemGrab', readyP11Count: 1, totalRankedMaps: 4),
+    ModeCoverage(mode: 'bounty', readyP11Count: 0, totalRankedMaps: 4),
+  ],
+);
+
 class _FakeBsApiClient extends BsApiClient {
   _FakeBsApiClient({this.failPlan = false})
     : super(baseUrl: 'https://api.example.test');
 
   final bool failPlan;
   final List<String> planTags = <String>[];
+  final List<UpgradeStrategy> planStrategyCalls = <UpgradeStrategy>[];
   final List<bool> activeOnlyCalls = <bool>[];
   final List<MapPool> poolCalls = <MapPool>[];
   final List<String?> modeCalls = <String?>[];
@@ -102,12 +114,59 @@ class _FakeBsApiClient extends BsApiClient {
     bool includeBuffies = true,
     bool includeUnrated = true,
     int top = 0,
+    UpgradeStrategy strategy = UpgradeStrategy.resourceEfficiency,
   }) async {
     planTags.add(normalizePlayerTag(rawTag));
+    planStrategyCalls.add(strategy);
     if (failPlan) {
       throw const BsApiException(
         code: 'upstream_unavailable',
         message: 'upstream game API unavailable',
+      );
+    }
+    if (strategy == UpgradeStrategy.rankedEfficiency) {
+      return PlayerPlanResponse(
+        player: const PlayerProfile(
+          playerTag: '2PP0',
+          name: 'CanaryPlayer',
+          brawlers: <PlayerBrawler>[],
+        ),
+        metaBrawlerCount: 111,
+        budget: const BudgetView(
+          coins: 50000,
+          pp: 20000,
+          coinWeight: 1.0,
+          ppWeight: 2.0,
+          includeBuffies: true,
+          includeUnrated: true,
+        ),
+        ratedCount: 1,
+        unratedCount: 0,
+        totalSteps: 1,
+        strategy: UpgradeStrategy.rankedEfficiency,
+        rankedSummary: _sampleRankedSummary,
+        recommendations: const <UpgradeRecommendation>[
+          UpgradeRecommendation(
+            brawlerName: 'Spike',
+            brawlerId: 1,
+            tier: 'S',
+            isRated: true,
+            step: 'RankedReady',
+            currentPower: 10,
+            targetPower: 11,
+            coinCost: 7800,
+            ppCost: 1440,
+            weightedCost: 10680,
+            metaScore: 0.95,
+            modeCoverage: 8,
+            milestoneGain: 1.0,
+            roiScore: 0.5,
+            affordableNow: true,
+            reasons: <String>['S-Tier meta', 'Strong on 8/24 Ranked maps'],
+            rankedMapsStrong: 8,
+          ),
+        ],
+        disclaimer: kFallbackDisclaimer,
       );
     }
     return PlayerPlanResponse(
@@ -128,6 +187,8 @@ class _FakeBsApiClient extends BsApiClient {
       ratedCount: 1,
       unratedCount: 0,
       totalSteps: 1,
+      strategy: UpgradeStrategy.resourceEfficiency,
+      rankedSummary: _sampleRankedSummary,
       recommendations: const <UpgradeRecommendation>[
         UpgradeRecommendation(
           brawlerName: 'Shelly',
@@ -382,9 +443,15 @@ void main() {
     expect(find.text('Include Unrated'), findsOneWidget);
     expect(find.text('Analyze Account'), findsOneWidget);
 
+    expect(find.text('Resource'), findsOneWidget);
+    expect(find.text('Ranked'), findsOneWidget);
+
     await _analyze(tester);
 
     expect(client.planTags, <String>['2PP0']);
+    expect(client.planStrategyCalls, <UpgradeStrategy>[
+      UpgradeStrategy.resourceEfficiency,
+    ]);
     expect(client.poolCalls, <MapPool>[MapPool.ranked]);
     expect(client.activeOnlyCalls, <bool>[false]);
     expect(client.modeCalls, <String?>[null]);
@@ -439,6 +506,87 @@ void main() {
     expect(find.textContaining('111 brawlers'), findsOneWidget);
     expect(find.textContaining('24 Ranked maps'), findsOneWidget);
     expect(find.textContaining('Supercell'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'upgrade strategy toggle refreshes plan and persists preference',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final client = _FakeBsApiClient();
+      await _pumpApp(tester, client: client);
+      await _analyze(tester);
+
+      expect(client.planStrategyCalls, <UpgradeStrategy>[
+        UpgradeStrategy.resourceEfficiency,
+      ]);
+      expect(find.text('Ranked Readiness'), findsNothing);
+
+      await tester.tap(find.text('Ranked'));
+      await tester.pumpAndSettle();
+
+      expect(client.planStrategyCalls.last, UpgradeStrategy.rankedEfficiency);
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString(upgradeStrategyPreferenceKey),
+        'ranked_efficiency',
+      );
+      expect(find.text('Ranked Readiness'), findsOneWidget);
+      expect(find.text('2 / 12 Power 11'), findsOneWidget);
+      expect(find.text('1 / 6 modes covered'), findsOneWidget);
+      for (final mode in <String>[
+        'Gem Grab',
+        'Brawl Ball',
+        'Heist',
+        'Bounty',
+        'Hot Zone',
+        'Knockout',
+      ]) {
+        expect(find.text(mode), findsOneWidget, reason: 'mode chip $mode');
+      }
+      expect(find.text('Ranked Ready (P11)'), findsOneWidget);
+      expect(find.text('S-Tier meta'), findsOneWidget);
+      expect(find.text('Strong on 8/24 Ranked maps'), findsOneWidget);
+      expect(find.text('Spike'), findsOneWidget);
+      expect(find.textContaining('Power 10 → 11'), findsOneWidget);
+
+      await tester.tap(find.text('Resource'));
+      await tester.pumpAndSettle();
+
+      expect(client.planStrategyCalls.last, UpgradeStrategy.resourceEfficiency);
+      expect(
+        prefs.getString(upgradeStrategyPreferenceKey),
+        'resource_efficiency',
+      );
+      expect(find.text('Ranked Readiness'), findsNothing);
+      expect(find.text('Ranked Ready (P11)'), findsNothing);
+      expect(find.text('Shelly'), findsOneWidget);
+      expect(find.textContaining('Power 7 → 9'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('ranked strategy layout avoids overflow at 360dp', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final client = _FakeBsApiClient();
+    await _pumpApp(tester, client: client);
+    await _analyze(tester);
+    await tester.tap(find.text('Ranked'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ranked Readiness'), findsOneWidget);
+    expect(find.text('2 / 12 Power 11'), findsOneWidget);
+    expect(find.text('Ranked Ready (P11)'), findsOneWidget);
+    expect(find.text('S-Tier meta'), findsOneWidget);
+    expect(find.text('Strong on 8/24 Ranked maps'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

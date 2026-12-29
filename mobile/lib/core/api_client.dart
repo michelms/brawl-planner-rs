@@ -91,6 +91,7 @@ class BsApiClient {
     bool includeBuffies = true,
     bool includeUnrated = true,
     int top = 0,
+    UpgradeStrategy strategy = UpgradeStrategy.resourceEfficiency,
   }) async {
     final tag = normalizePlayerTag(rawTag);
     final query = <String, dynamic>{
@@ -99,6 +100,7 @@ class BsApiClient {
       'include_buffies': includeBuffies ? 'true' : 'false',
       'include_unrated': includeUnrated ? 'true' : 'false',
       'top': top,
+      'strategy': strategy.value,
     };
     if (coins != null) query['coins'] = coins;
     if (pp != null) query['pp'] = pp;

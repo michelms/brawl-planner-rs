@@ -1,9 +1,22 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/models.dart';
+import '../core/providers.dart';
 import 'analysis_state.dart';
 import 'common.dart';
+
+const List<({String mode, String label})> _rankedModes =
+    <({String mode, String label})>[
+      (mode: 'gemGrab', label: 'Gem Grab'),
+      (mode: 'brawlBall', label: 'Brawl Ball'),
+      (mode: 'heist', label: 'Heist'),
+      (mode: 'bounty', label: 'Bounty'),
+      (mode: 'hotZone', label: 'Hot Zone'),
+      (mode: 'knockout', label: 'Knockout'),
+    ];
 
 class UpgradeOrderTab extends ConsumerWidget {
   const UpgradeOrderTab({super.key});
@@ -11,6 +24,27 @@ class UpgradeOrderTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(analysisProvider);
+    final strategy = ref.watch(upgradeStrategyProvider);
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+          child: _StrategyToggleCard(
+            strategy: strategy,
+            onChanged: (next) {
+              unawaited(
+                ref.read(upgradeStrategyProvider.notifier).select(next),
+              );
+              unawaited(ref.read(analysisProvider.notifier).refreshPlan());
+            },
+          ),
+        ),
+        Expanded(child: _buildBody(state, strategy)),
+      ],
+    );
+  }
+
+  Widget _buildBody(AnalysisState state, UpgradeStrategy strategy) {
     if (state.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -29,39 +63,237 @@ class UpgradeOrderTab extends ConsumerWidget {
     }
     final plan = state.plan;
     if (plan == null) {
-      return const EmptyTabState(
-        icon: Icons.trending_up,
-        title: 'Ready to plan',
-        message: 'Enter a player tag and tap Analyze Account.',
+      return const SingleChildScrollView(
+        child: EmptyTabState(
+          icon: Icons.trending_up,
+          title: 'Ready to plan',
+          message: 'Enter a player tag and tap Analyze Account.',
+        ),
       );
     }
 
     final recommendations = plan.recommendations;
-    final itemCount = recommendations.isEmpty ? 2 : recommendations.length + 1;
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-      itemCount: itemCount,
-      itemBuilder: (context, index) {
-        if (index == 0) return _PlanHeader(plan: plan);
-        if (recommendations.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              'No upgrade recommendations for the current filters.',
-              style: TextStyle(color: kMuted),
+    final RankedReadinessSummary? readiness =
+        strategy == UpgradeStrategy.rankedEfficiency
+        ? plan.rankedSummary
+        : null;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _PlanHeader(plan: plan),
+          if (readiness != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _RankedReadinessCard(summary: readiness),
             ),
-          );
-        }
-        final recommendation = recommendations[index - 1];
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: _RecommendationCard(
-            recommendation: recommendation,
-            metadata: state.metadata[recommendation.brawlerId],
-            budget: plan.budget,
+          if (recommendations.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                'No upgrade recommendations for the current filters.',
+                style: TextStyle(color: kMuted),
+              ),
+            )
+          else
+            ...recommendations.map(
+              (recommendation) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _RecommendationCard(
+                  recommendation: recommendation,
+                  metadata: state.metadata[recommendation.brawlerId],
+                  budget: plan.budget,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StrategyToggleCard extends StatelessWidget {
+  const _StrategyToggleCard({required this.strategy, required this.onChanged});
+
+  final UpgradeStrategy strategy;
+  final ValueChanged<UpgradeStrategy> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SurfaceCard(
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const Text(
+            'Upgrade Strategy',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: kInk,
+            ),
           ),
-        );
-      },
+          const SizedBox(height: 6),
+          SegmentedButton<UpgradeStrategy>(
+            segments: const <ButtonSegment<UpgradeStrategy>>[
+              ButtonSegment<UpgradeStrategy>(
+                value: UpgradeStrategy.resourceEfficiency,
+                label: Text('Resource'),
+              ),
+              ButtonSegment<UpgradeStrategy>(
+                value: UpgradeStrategy.rankedEfficiency,
+                label: Text('Ranked'),
+              ),
+            ],
+            selected: <UpgradeStrategy>{strategy},
+            onSelectionChanged: (selection) {
+              if (selection.isEmpty) return;
+              onChanged(selection.first);
+            },
+            showSelectedIcon: false,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RankedReadinessCard extends StatelessWidget {
+  const _RankedReadinessCard({required this.summary});
+
+  final RankedReadinessSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final p11 = summary.p11Count;
+    final target = summary.diamondTarget > 0 ? summary.diamondTarget : 12;
+    final progress = target > 0
+        ? (p11 / target).clamp(0.0, 1.0).toDouble()
+        : 0.0;
+    final coverageByMode = <String, ModeCoverage>{
+      for (final entry in summary.modeCoverage) entry.mode: entry,
+    };
+    final totalModes = summary.totalRankedModes > 0
+        ? summary.totalRankedModes
+        : _rankedModes.length;
+    return SurfaceCard(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Expanded(
+                child: Text(
+                  'Ranked Readiness',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: kInk,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: kAccent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(color: kAccent.withValues(alpha: 0.4)),
+                ),
+                child: Text(
+                  '$p11 / $target Power 11',
+                  style: const TextStyle(
+                    color: kAccent,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 6,
+              backgroundColor: kSurfaceRaised,
+              color: kAccent,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${summary.modesCovered} / $totalModes modes covered',
+            style: const TextStyle(color: kMuted, fontSize: 11),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: <Widget>[
+              for (final mode in _rankedModes)
+                _ModeCoverageChip(
+                  label: mode.label,
+                  readyCount: coverageByMode[mode.mode]?.readyP11Count ?? 0,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ModeCoverageChip extends StatelessWidget {
+  const _ModeCoverageChip({required this.label, required this.readyCount});
+
+  final String label;
+  final int readyCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final covered = readyCount >= 1;
+    final color = covered ? kOk : kMuted;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: covered ? 0.16 : 0.10),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(
+          color: color.withValues(alpha: covered ? 0.55 : 0.30),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              '$readyCount',
+              style: TextStyle(
+                color: color,
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -258,10 +490,47 @@ class _RecommendationCard extends StatelessWidget {
                       _DetailPill(label: deficits.join(' · '), color: kDanger),
                   ],
                 ),
+                if (recommendation.reasons.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 5,
+                    children: <Widget>[
+                      for (final reason in recommendation.reasons)
+                        _ReasonChip(label: reason),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ReasonChip extends StatelessWidget {
+  const _ReasonChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: kAccent.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: kAccent.withValues(alpha: 0.34)),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: kAccent,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     );
   }
