@@ -8,8 +8,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bs_core::{
-    MapPool, MapRecommendation, MetaCatalog, ModeRankedSummary, PlayerProfile, UpgradeConfig,
-    UpgradeRecommendation, normalize_player_tag, rank_upgrades, recommend_by_map_mode_with_pool,
+    MapPool, MapRecommendation, MetaCatalog, ModeRankedSummary, PlayerProfile,
+    RankedReadinessSummary, UpgradeConfig, UpgradeRecommendation, UpgradeStrategy,
+    normalize_player_tag, rank_upgrades, ranked_readiness_summary, recommend_by_map_mode_with_pool,
     summarize_modes,
 };
 use bs_data::{BrawlerMetadataDto, EventWindowDto};
@@ -240,6 +241,7 @@ pub struct PlanQuery {
     pub include_buffies: Option<bool>,
     pub include_unrated: Option<bool>,
     pub top: Option<usize>,
+    pub strategy: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -260,8 +262,20 @@ pub struct PlanResponse {
     pub rated_count: usize,
     pub unrated_count: usize,
     pub total_steps: usize,
+    pub strategy: UpgradeStrategy,
+    pub ranked_summary: RankedReadinessSummary,
     pub recommendations: Vec<UpgradeRecommendation>,
     pub disclaimer: &'static str,
+}
+
+fn parse_strategy(raw: Option<&str>) -> Result<UpgradeStrategy, ApiError> {
+    match raw {
+        None | Some("resource_efficiency") => Ok(UpgradeStrategy::ResourceEfficiency),
+        Some("ranked_efficiency") => Ok(UpgradeStrategy::RankedEfficiency),
+        Some(_) => Err(ApiError::BadRequest(
+            "strategy must be 'resource_efficiency' or 'ranked_efficiency'".to_string(),
+        )),
+    }
 }
 
 pub async fn player_plan(
@@ -283,6 +297,7 @@ pub async fn player_plan(
             "top must be between 0 and 250".to_string(),
         ));
     }
+    let strategy = parse_strategy(query.strategy.as_deref())?;
     let include_buffies = query.include_buffies.unwrap_or(true);
     let include_unrated = query.include_unrated.unwrap_or(true);
 
@@ -295,8 +310,9 @@ pub async fn player_plan(
         include_buffies,
         include_unrated,
         unrated_score: 0.5,
-        strategy: Default::default(),
+        strategy,
     };
+    let ranked_summary = ranked_readiness_summary(&player, &state.meta);
     let mut recommendations = rank_upgrades(&player, &state.meta, &config)?;
     let total_steps = recommendations.len();
     let rated_count = recommendations
@@ -322,6 +338,8 @@ pub async fn player_plan(
         rated_count,
         unrated_count,
         total_steps,
+        strategy,
+        ranked_summary,
         recommendations,
         disclaimer: DISCLAIMER,
     }))

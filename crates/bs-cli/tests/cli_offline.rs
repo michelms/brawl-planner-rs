@@ -375,6 +375,8 @@ fn plan_offline_json_exits_zero_and_emits_recommendations() {
     assert_eq!(parsed["player_tag"], "2PP0");
     assert_eq!(parsed["budget_coins"], 5000);
     assert_eq!(parsed["budget_pp"], 1000);
+    assert_eq!(parsed["strategy"], "resource_efficiency");
+    assert_eq!(parsed["ranked_summary"]["diamond_target"], 12);
     let recommendations = parsed["recommendations"]
         .as_array()
         .expect("recommendations array");
@@ -928,6 +930,116 @@ fn maps_pool_ranked_filters_maps_and_renders_my_tier_and_warnings() {
     let all_parsed: serde_json::Value = serde_json::from_str(&all_stdout).expect("valid JSON");
     assert_eq!(all_parsed["pool"], "all");
     assert_eq!(all_parsed["maps"].as_array().map(Vec::len), Some(2));
+}
+
+#[test]
+fn plan_strategy_ranked_renders_readiness_and_reasons_across_formats() {
+    let fixture = TempFixture::new("plan-ranked");
+    let meta = TempMeta::new("plan-ranked-meta", RANKED_MAPS_META);
+
+    let table_output = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "plan",
+            "--player-json",
+            fixture.path_str(),
+            "--meta",
+            meta.path_str(),
+            "--strategy",
+            "ranked",
+            "--format",
+            "table",
+        ])
+        .output()
+        .expect("run bs plan ranked table");
+    assert!(
+        table_output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&table_output.stderr)
+    );
+    let table = String::from_utf8(table_output.stdout).expect("utf-8 stdout");
+    assert!(table.contains("Strategy: ranked_efficiency"));
+    assert!(table.contains("Ranked Readiness: 2 / 12 Power 11"));
+    assert!(table.contains("1/1 modes covered (gemGrab)"));
+    assert!(table.contains("Ranked Ready (P11)"));
+    assert!(table.contains("A-Tier meta"));
+    assert!(table.contains("Strong on 1/1 Ranked maps"));
+
+    let md_output = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "plan",
+            "--player-json",
+            fixture.path_str(),
+            "--meta",
+            meta.path_str(),
+            "--strategy",
+            "ranked",
+            "--format",
+            "md",
+        ])
+        .output()
+        .expect("run bs plan ranked md");
+    assert!(
+        md_output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&md_output.stderr)
+    );
+    let md = String::from_utf8(md_output.stdout).expect("utf-8 stdout");
+    assert!(md.contains("# Upgrade Plan"));
+    assert!(md.contains("- **Strategy:** ranked_efficiency"));
+    assert!(md.contains("- **Ranked Readiness:** 2 / 12 Power 11"));
+    assert!(md.contains("Ranked Ready (P11)"));
+    assert!(md.contains("A-Tier meta"));
+
+    let json_output = Command::new(env!("CARGO_BIN_EXE_bs"))
+        .current_dir(manifest_dir())
+        .args([
+            "plan",
+            "--player-json",
+            fixture.path_str(),
+            "--meta",
+            meta.path_str(),
+            "--strategy",
+            "ranked",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run bs plan ranked json");
+    assert!(
+        json_output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&json_output.stderr)
+    );
+    let stdout = String::from_utf8(json_output.stdout).expect("utf-8 stdout");
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON stdout");
+    assert_eq!(parsed["strategy"], "ranked_efficiency");
+    assert_eq!(parsed["ranked_summary"]["p11_count"], 2);
+    assert_eq!(parsed["ranked_summary"]["diamond_target"], 12);
+    assert_eq!(parsed["ranked_summary"]["modes_covered"], 1);
+    assert_eq!(parsed["ranked_summary"]["total_ranked_modes"], 1);
+    assert_eq!(
+        parsed["ranked_summary"]["mode_coverage"][0]["mode"],
+        "gemGrab"
+    );
+    let recommendations = parsed["recommendations"]
+        .as_array()
+        .expect("recommendations array");
+    let piper = recommendations
+        .iter()
+        .find(|item| item["brawler_name"] == "Piper")
+        .expect("Piper ranked recommendation");
+    assert_eq!(piper["step"], "RankedReady");
+    assert_eq!(piper["target_power"], 11);
+    assert_eq!(piper["ranked_maps_strong"], 1);
+    let reasons = piper["reasons"].as_array().expect("Piper reasons");
+    assert!(reasons.iter().any(|reason| reason == "A-Tier meta"));
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason == "Strong on 1/1 Ranked maps")
+    );
 }
 
 #[test]

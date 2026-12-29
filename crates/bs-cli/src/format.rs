@@ -1,6 +1,9 @@
 //! Pure output renderers for table, JSON, and Markdown formats.
 
-use bs_core::{MapPool, MapRecommendation, ModeRankedSummary, UpgradeRecommendation};
+use bs_core::{
+    MapPool, MapRecommendation, ModeRankedSummary, RankedReadinessSummary, UpgradeRecommendation,
+    UpgradeStepKind, UpgradeStrategy,
+};
 use clap::ValueEnum;
 use serde::Serialize;
 
@@ -35,6 +38,8 @@ pub struct PlanReport {
     pub include_unrated: bool,
     pub unrated_count: usize,
     pub total_owned_steps: usize,
+    pub strategy: UpgradeStrategy,
+    pub ranked_summary: RankedReadinessSummary,
     pub recommendations: Vec<UpgradeRecommendation>,
 }
 
@@ -239,6 +244,52 @@ fn tier_label(recommendation: &UpgradeRecommendation) -> String {
     }
 }
 
+fn strategy_label(strategy: UpgradeStrategy) -> &'static str {
+    match strategy {
+        UpgradeStrategy::ResourceEfficiency => "resource_efficiency",
+        UpgradeStrategy::RankedEfficiency => "ranked_efficiency",
+    }
+}
+
+fn ranked_readiness_line(summary: &RankedReadinessSummary) -> String {
+    let covered: Vec<&str> = summary
+        .mode_coverage
+        .iter()
+        .filter(|coverage| coverage.ready_p11_count >= 1)
+        .map(|coverage| coverage.mode.as_str())
+        .collect();
+    let covered_label = if covered.is_empty() {
+        "none".to_string()
+    } else {
+        covered.join(", ")
+    };
+    format!(
+        "{} / {} Power 11 · {}/{} modes covered ({})",
+        summary.p11_count,
+        summary.diamond_target,
+        summary.modes_covered,
+        summary.total_ranked_modes,
+        covered_label
+    )
+}
+
+fn plan_step_label(step: UpgradeStepKind) -> String {
+    match step {
+        UpgradeStepKind::RankedReady => "Ranked Ready (P11)".to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn reasons_label(recommendation: &UpgradeRecommendation) -> String {
+    recommendation
+        .reasons
+        .iter()
+        .map(|reason| single_line(reason))
+        .filter(|reason| !reason.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 fn plan_footer(report: &PlanReport) -> String {
     format!(
         "Showing {} of {} owned upgrade steps ({} unrated).",
@@ -270,6 +321,11 @@ fn render_plan_table(report: &PlanReport) -> String {
         report.trophy_summary.brawlers_owned
     ));
     out.push_str(&format!("Meta: {}\n", single_line(&report.meta_path)));
+    out.push_str(&format!("Strategy: {}\n", strategy_label(report.strategy)));
+    out.push_str(&format!(
+        "Ranked Readiness: {}\n",
+        ranked_readiness_line(&report.ranked_summary)
+    ));
     out.push_str(&format!(
         "Budget: {}\n",
         budget_label(report.budget_coins, report.budget_pp)
@@ -290,10 +346,12 @@ fn render_plan_table(report: &PlanReport) -> String {
 
     let budgets_passed = report.budget_coins.is_some() || report.budget_pp.is_some();
     let headers = [
-        "#", "Brawler", "Tier", "Step", "Power", "Coins", "PP", "ROI", "Status", "Budget",
+        "#", "Brawler", "Tier", "Step", "Reasons", "Power", "Coins", "PP", "ROI", "Status",
+        "Budget",
     ];
     let aligns = [
         Align::Right,
+        Align::Left,
         Align::Left,
         Align::Left,
         Align::Left,
@@ -316,7 +374,8 @@ fn render_plan_table(report: &PlanReport) -> String {
                 (index + 1).to_string(),
                 recommendation.brawler_name.clone(),
                 tier_label(recommendation),
-                format!("{:?}", recommendation.step),
+                plan_step_label(recommendation.step),
+                reasons_label(recommendation),
                 format!(
                     "{}->{}",
                     recommendation.current_power, recommendation.target_power
@@ -355,6 +414,14 @@ fn render_plan_md(report: &PlanReport) -> String {
     ));
     out.push_str(&format!("- **Meta:** `{}`\n", report.meta_path));
     out.push_str(&format!(
+        "- **Strategy:** {}\n",
+        strategy_label(report.strategy)
+    ));
+    out.push_str(&format!(
+        "- **Ranked Readiness:** {}\n",
+        ranked_readiness_line(&report.ranked_summary)
+    ));
+    out.push_str(&format!(
         "- **Budget:** {}\n",
         budget_label(report.budget_coins, report.budget_pp)
     ));
@@ -375,10 +442,12 @@ fn render_plan_md(report: &PlanReport) -> String {
 
     let budgets_passed = report.budget_coins.is_some() || report.budget_pp.is_some();
     let headers = [
-        "#", "Brawler", "Tier", "Step", "Power", "Coins", "PP", "ROI", "Status", "Budget",
+        "#", "Brawler", "Tier", "Step", "Reasons", "Power", "Coins", "PP", "ROI", "Status",
+        "Budget",
     ];
     let aligns = [
         Align::Right,
+        Align::Left,
         Align::Left,
         Align::Left,
         Align::Left,
@@ -401,7 +470,8 @@ fn render_plan_md(report: &PlanReport) -> String {
                 (index + 1).to_string(),
                 recommendation.brawler_name.clone(),
                 tier_label(recommendation),
-                format!("{:?}", recommendation.step),
+                plan_step_label(recommendation.step),
+                reasons_label(recommendation),
                 format!(
                     "{}->{}",
                     recommendation.current_power, recommendation.target_power
@@ -713,7 +783,8 @@ fn render_active_md(report: &ActiveEventsReport) -> String {
 #[cfg(test)]
 mod tests {
     use bs_core::{
-        AccountPick, MapRecommendation, MetaTier, UpgradeRecommendation, UpgradeStepKind,
+        AccountPick, MapRecommendation, MetaTier, ModeCoverage, RankedReadinessSummary,
+        UpgradeRecommendation, UpgradeStepKind, UpgradeStrategy,
     };
 
     use super::*;
@@ -745,6 +816,27 @@ mod tests {
         }
     }
 
+    fn sample_ranked_summary() -> RankedReadinessSummary {
+        RankedReadinessSummary {
+            p11_count: 2,
+            diamond_target: 12,
+            modes_covered: 1,
+            total_ranked_modes: 2,
+            mode_coverage: vec![
+                ModeCoverage {
+                    mode: "bounty".to_string(),
+                    ready_p11_count: 0,
+                    total_ranked_maps: 4,
+                },
+                ModeCoverage {
+                    mode: "gemGrab".to_string(),
+                    ready_p11_count: 1,
+                    total_ranked_maps: 4,
+                },
+            ],
+        }
+    }
+
     fn sample_plan() -> PlanReport {
         PlanReport {
             player_tag: "2PP0".to_string(),
@@ -763,6 +855,8 @@ mod tests {
             include_unrated: true,
             unrated_count: 1,
             total_owned_steps: 2,
+            strategy: UpgradeStrategy::ResourceEfficiency,
+            ranked_summary: sample_ranked_summary(),
             recommendations: vec![
                 sample_recommendation("Spike", true, 0.001234, true),
                 sample_recommendation("Shelly | Alt", false, 0.000456, false),
@@ -864,6 +958,48 @@ mod tests {
         assert!(md.contains("Showing 2 of 2 owned upgrade steps"));
         assert!(md.contains("Pipe \\| Tester"));
         assert!(md.contains("Shelly \\| Alt"));
+    }
+
+    #[test]
+    fn renders_ranked_strategy_plan_with_readiness_reasons_and_step() {
+        let mut report = sample_plan();
+        report.strategy = UpgradeStrategy::RankedEfficiency;
+        report.ranked_summary.p11_count = 4;
+        report.recommendations[0].step = UpgradeStepKind::RankedReady;
+        report.recommendations[0].reasons = vec![
+            "S-Tier meta".to_string(),
+            "Strong on 8/24 Ranked maps".to_string(),
+        ];
+        report.recommendations[0].ranked_maps_strong = 8;
+
+        let table = render_plan(&report, OutputFormat::Table);
+        assert!(table.contains("Strategy: ranked_efficiency"));
+        assert!(table.contains("Ranked Readiness: 4 / 12 Power 11"));
+        assert!(table.contains("1/2 modes covered (gemGrab)"));
+        assert!(table.contains("Ranked Ready (P11)"));
+        assert!(table.contains("S-Tier meta · Strong on 8/24 Ranked maps"));
+
+        let md = render_plan(&report, OutputFormat::Md);
+        assert!(md.contains("- **Strategy:** ranked_efficiency"));
+        assert!(md.contains("- **Ranked Readiness:** 4 / 12 Power 11"));
+        assert!(md.contains("Ranked Ready (P11)"));
+        assert!(md.contains("S-Tier meta · Strong on 8/24 Ranked maps"));
+
+        let json = render_plan(&report, OutputFormat::Json);
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert_eq!(parsed["strategy"], "ranked_efficiency");
+        assert_eq!(parsed["ranked_summary"]["p11_count"], 4);
+        assert_eq!(parsed["ranked_summary"]["diamond_target"], 12);
+        assert_eq!(
+            parsed["ranked_summary"]["mode_coverage"][1]["ready_p11_count"],
+            1
+        );
+        assert_eq!(parsed["recommendations"][0]["step"], "RankedReady");
+        assert_eq!(
+            parsed["recommendations"][0]["reasons"][1],
+            "Strong on 8/24 Ranked maps"
+        );
+        assert_eq!(parsed["recommendations"][0]["ranked_maps_strong"], 8);
     }
 
     #[test]
