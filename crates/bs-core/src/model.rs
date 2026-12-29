@@ -93,6 +93,17 @@ impl MetaTier {
     }
 }
 
+/// Which maps are eligible for recommendation output.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapPool {
+    /// All maps in the catalog.
+    #[default]
+    All,
+    /// Only maps marked as part of the Ranked pool.
+    Ranked,
+}
+
 /// Meta rating for a brawler.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BrawlerMeta {
@@ -110,6 +121,24 @@ pub struct MapPickScore {
     pub brawler_name: String,
     /// Fit score in `[0.0, 1.0]`.
     pub score: f64,
+}
+
+/// An owned but underleveled brawler that could beat the current best pick.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnderleveledWarning {
+    pub brawler_name: String,
+    pub meta_tier: MetaTier,
+    /// Raw map fit score in `[0.0, 1.0]`.
+    pub map_fit_score: f64,
+    pub current_power: u8,
+    /// Current account fit (`0.0` in Ranked pools below Power 11).
+    pub current_account_fit: f64,
+    /// Projected account fit at Power 11 with a full kit.
+    pub potential_account_fit: f64,
+    /// `potential_account_fit - current_best_account_fit`.
+    pub beats_current_best_by: f64,
+    pub ranked_ineligible: bool,
+    pub message: String,
 }
 
 /// Per-map/mode brawler fit scores.
@@ -230,6 +259,8 @@ pub struct AccountPick {
     pub fit_score: f64,
     pub readiness: f64,
     pub account_fit: f64,
+    #[serde(default)]
+    pub my_tier: MetaTier,
 }
 
 /// Per-map/mode picks for the account plus an optional upgrade target.
@@ -237,8 +268,36 @@ pub struct AccountPick {
 pub struct MapRecommendation {
     pub map_name: String,
     pub mode: String,
+    #[serde(default)]
+    pub in_ranked: bool,
     pub picks: Vec<AccountPick>,
     pub upgrade_target: Option<AccountPick>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub underleveled_warnings: Vec<UnderleveledWarning>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unowned_top_picks: Vec<MapPickScore>,
+}
+
+/// Aggregated pick strength for one brawler within a mode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModePickSummary {
+    pub brawler_name: String,
+    pub meta_tier: Option<MetaTier>,
+    /// Mean fit score across the mode's maps where this brawler appears.
+    pub average_fit: f64,
+    /// Sum of fit scores divided by the mode's total map count.
+    pub mode_score: f64,
+    pub map_count: usize,
+    pub owned_power: Option<u8>,
+    pub ranked_ready: bool,
+}
+
+/// Top picks and map count for one mode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModeRankedSummary {
+    pub mode: String,
+    pub map_count: usize,
+    pub top_picks: Vec<ModePickSummary>,
 }
 
 #[cfg(test)]
